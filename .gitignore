@@ -37,6 +37,7 @@ pnpm-lock.yaml
 yarn.lock
 
 # Agent skills & user config
-.agents/
+.agents/*
+!.agents/environment.json
 .pi/
 .alma-snapshots
