@@ -3,6 +3,9 @@ import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { IconMode } from "./icons.ts";
 
+export const CWD_FORMATS = ["auto", "basename", "full"] as const;
+export type CwdFormat = (typeof CWD_FORMATS)[number];
+
 export type SettingsLanguage = "en" | "zh";
 export type CursorStyle = "block" | "bar" | "underline";
 export type ThinkingPeekLines = 0 | 1 | 2;
@@ -15,6 +18,7 @@ export interface FooterSegments {
 	hostname: boolean;
 	sessionName: boolean;
 	gitBranch: boolean;
+	truncateGitBranch: boolean;
 	gitStatus: boolean;
 	gitCommit: boolean;
 	runtime: boolean;
@@ -64,6 +68,7 @@ export interface OpenTuiConfig {
 	icons: {
 		mode: IconMode;
 	};
+	footerCwdFormat: CwdFormat;
 	footerSegments: FooterSegments;
 	telemetry: TelemetryConfig;
 	thinkingPeek: ThinkingPeekConfig;
@@ -80,11 +85,13 @@ export const DEFAULT_CONFIG: OpenTuiConfig = {
 	icons: {
 		mode: "auto",
 	},
+	footerCwdFormat: "auto",
 	footerSegments: {
 		cwd: true,
 		hostname: false,
 		sessionName: false,
 		gitBranch: true,
+		truncateGitBranch: true,
 		gitStatus: true,
 		gitCommit: false,
 		runtime: true,
@@ -205,6 +212,9 @@ export function loadConfig(notify?: (msg: string, level: "warning" | "info") => 
 		}
 		if (typeof config.copyButtons !== "boolean") {
 			config.copyButtons = DEFAULT_CONFIG.copyButtons;
+		}
+		if (!CWD_FORMATS.includes(config.footerCwdFormat)) {
+			config.footerCwdFormat = DEFAULT_CONFIG.footerCwdFormat;
 		}
 		config.footerSegments = normalizeFlags(config.footerSegments, DEFAULT_CONFIG.footerSegments);
 		config.telemetry = normalizeFlags(config.telemetry, DEFAULT_CONFIG.telemetry);

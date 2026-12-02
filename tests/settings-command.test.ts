@@ -210,9 +210,7 @@ test("keeps the changed setting selected", async () => {
 
 	settings.component.handleInput("\t");
 	settings.component.handleInput("\t");
-	settings.component.handleInput("\x1b[B");
-	settings.component.handleInput("\x1b[B");
-	settings.component.handleInput("\x1b[B");
+	settings.press("\x1b[B", 4);
 	assert.match(selectedLine(settings.component), /Git branch/);
 
 	settings.component.handleInput("\r");
@@ -225,9 +223,7 @@ test("remembers the selection for each tab", async () => {
 
 	settings.component.handleInput("\t");
 	settings.component.handleInput("\t");
-	settings.component.handleInput("\x1b[B");
-	settings.component.handleInput("\x1b[B");
-	settings.component.handleInput("\x1b[B");
+	settings.press("\x1b[B", 4);
 	settings.component.handleInput("\t");
 	settings.component.handleInput("\t");
 	settings.component.handleInput("\t");
@@ -236,11 +232,27 @@ test("remembers the selection for each tab", async () => {
 	assert.match(selectedLine(settings.component), /Git branch/);
 });
 
+test("changes the CWD format and branch limit from the Footer tab", async () => {
+	const settings = await openSettings();
+	settings.press("\t", 2);
+	settings.press("\x1b[B");
+	assert.match(selectedLine(settings.component), /CWD format.*Automatic/);
+	for (const format of ["basename", "full", "auto"]) {
+		settings.press(" ");
+		assert.equal(settings.getConfig().footerCwdFormat, format);
+	}
+	settings.press("\x1b[B", 4);
+	assert.match(selectedLine(settings.component), /Limit branch to 20 characters/);
+	settings.press(" ");
+	assert.equal(settings.getConfig().footerSegments.truncateGitBranch, false);
+	assert.equal(settings.getConfig().footerSegments.gitBranch, true);
+});
+
 test("toggles live TPS from the Footer tab", async () => {
 	const settings = await openSettings();
 
 	settings.press("\t", 2);
-	settings.press("\x1b[B", 9);
+	settings.press("\x1b[B", 11);
 	assert.match(selectedLine(settings.component), /Live TPS/);
 
 	settings.component.handleInput("\r");
@@ -374,7 +386,7 @@ test("configures the hostname footer segment", async () => {
 	const settings = await openSettings();
 	settings.component.handleInput("\x1b[C");
 	settings.component.handleInput("\x1b[C");
-	settings.component.handleInput("\x1b[B");
+	settings.press("\x1b[B", 2);
 	assert.match(selectedLine(settings.component), /Hostname/);
 
 	settings.component.handleInput(" ");
@@ -386,7 +398,7 @@ test("configures the extension status line with Space", async () => {
 	const settings = await openSettings();
 	settings.component.handleInput("\x1b[C");
 	settings.component.handleInput("\x1b[C");
-	for (let i = 0; i < 12; i++) settings.component.handleInput("\x1b[B");
+	for (let i = 0; i < 14; i++) settings.component.handleInput("\x1b[B");
 	assert.match(selectedLine(settings.component), /Extension status line/);
 
 	settings.component.handleInput(" ");
@@ -422,7 +434,7 @@ test("keeps every Footer selection visible in short terminals", async () => {
 			settings.terminal.columns = width;
 			settings.terminal.rows = 12;
 			settings.press("\t", 2);
-			for (let i = 0; i < 16; i++) {
+			for (let i = 0; i < 18; i++) {
 				const lines = settings.component.render(width);
 				assert.ok(lines.length <= 12, `${language} ${width}x12: ${lines.length} rows`);
 				assert.ok(lines.slice(0, 12).some((line) => line.includes("→ ")));
@@ -436,7 +448,7 @@ test("keeps every Footer selection visible in short terminals", async () => {
 test("relayouts on height and width changes without losing the selection", async () => {
 	const settings = await openSettings();
 	settings.press("\t", 2);
-	settings.press("\x1b[B", 14);
+	settings.press("\x1b[B", 16);
 	assert.match(selectedLine(settings.component), /Capitalize provider name/);
 
 	for (const [width, rows] of [[80, 12], [80, 24], [48, 12], [24, 12], [36, 12], [80, 24]] as const) {
@@ -457,7 +469,7 @@ test("preserves long Footer labels' current values at narrow widths", async () =
 		config.settingsLanguage = language;
 		const settings = await openSettings(config);
 		settings.press("\t", 2);
-		settings.press("\x1b[B", 12);
+		settings.press("\x1b[B", 14);
 		for (const id of ["extensionStatuses", "extensionSegments", "capitalizeProviderName", "nerdIconSpacing"] as const) {
 			for (const toggle of [false, true]) {
 				if (toggle) settings.component.handleInput(" ");
@@ -481,6 +493,8 @@ test("normalizes invalid settings values", (t) => {
 	writeFileSync(join(agentDir, "open-tui.json"), JSON.stringify({
 		settingsLanguage: "de",
 		cursorStyle: "invalid",
+		footerCwdFormat: "invalid",
+		footerSegments: { truncateGitBranch: "false" },
 		header: "no",
 		inlineFooter: "yes",
 		copyButtons: "no",
@@ -491,6 +505,8 @@ test("normalizes invalid settings values", (t) => {
 	const loaded = loadConfig();
 	assert.equal(loaded.settingsLanguage, "en");
 	assert.equal(loaded.cursorStyle, "block");
+	assert.equal(loaded.footerCwdFormat, "auto");
+	assert.equal(loaded.footerSegments.truncateGitBranch, true);
 	assert.equal(loaded.header, true);
 	assert.equal(loaded.inlineFooter, false);
 	assert.equal(loaded.copyButtons, true);

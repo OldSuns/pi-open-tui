@@ -71,13 +71,12 @@ function renderGitSegment(
 	git: GitStatus,
 	glyphs: IconGlyphs,
 	segments: OpenTuiConfig["footerSegments"],
-	maxBranchLen = 20,
 ): string {
 	const parts: string[] = [];
 	if (segments.gitBranch) {
 		if (git.branch) {
 			parts.push(theme.fg("mdLink", glyphs.git));
-			parts.push(theme.fg("mdLink", truncateBranch(git.branch, maxBranchLen)));
+			parts.push(theme.fg("mdLink", segments.truncateGitBranch ? truncateBranch(git.branch, 20) : git.branch));
 		} else if (git.commit?.detached) {
 			parts.push(theme.fg("warning", glyphs.git));
 			parts.push(theme.fg("warning", "HEAD"));
@@ -403,19 +402,24 @@ function renderFooterContent(
 	const inlineTopRightParts: PrioritizedSegment[] = [];
 	if (segments.cwd) {
 		const maxCwd = Math.min(30, Math.max(10, Math.floor(width * 0.4)));
-		const cwd = formatCwd(ctx.sessionManager.getCwd());
+		const cwd = ctx.sessionManager.getCwd();
+		const autoPath = formatCwd(cwd);
+		const basename = basenamePath(config.footerCwdFormat === "auto" ? autoPath : cwd);
+		let displayPath = basename;
+		if (config.footerCwdFormat === "auto") displayPath = truncatePath(autoPath, maxCwd);
+		if (config.footerCwdFormat === "full") displayPath = cwd;
 		const cwdPrefix = `${theme.fg("mdLink", glyphs.cwd)} `;
 		const accent = (text: string) => theme.fg("accent", text);
 		leftParts.push({
-			text: `${cwdPrefix}${accent(truncatePath(cwd, maxCwd))}`,
-			compactText: `${cwdPrefix}${accent(truncatePath(basenamePath(cwd), maxCwd))}`,
+			text: `${cwdPrefix}${accent(displayPath)}`,
+			compactText: `${cwdPrefix}${accent(config.footerCwdFormat === "auto" ? truncatePath(basename, maxCwd) : basename)}`,
 			priority: 4,
 			truncate: (_text, maxWidth, ellipsis) => {
 				const pathWidth = maxWidth - visibleWidth(cwdPrefix);
 				if (pathWidth <= visibleWidth(ellipsis)) {
-					return truncateToWidth(`${cwdPrefix}${accent(basenamePath(cwd))}`, maxWidth, ellipsis);
+					return truncateToWidth(`${cwdPrefix}${accent(basename)}`, maxWidth, ellipsis);
 				}
-				return `${cwdPrefix}${accent(truncatePath(basenamePath(cwd), pathWidth))}`;
+				return `${cwdPrefix}${accent(truncatePath(basename, pathWidth))}`;
 			},
 		});
 		inlineTopRightParts.push(leftParts.at(-1)!);

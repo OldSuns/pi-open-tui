@@ -504,6 +504,32 @@ function footerFixture(options: {
 	return { component, config, state, handle };
 }
 
+test("plain and inline footers respect the CWD format and branch limit", () => {
+	const cwd = "/work/projects/long-parent-directory/project";
+	const branch = "feature/keep-the-entire-branch-name";
+	const { component, config, handle } = footerFixture({
+		cwd: () => cwd,
+		state: { git: { ...emptyGitStatus(), branch } },
+	});
+	function rows(width: number) {
+		const { left, right } = handle.renderInline(width)!.top;
+		return [component.render(width)[0]!.trimEnd(), [left, right].filter(Boolean).join(" ")];
+	}
+	for (const row of rows(180)) {
+		assert.ok(row.includes(truncatePath(cwd, 30)));
+		assert.ok(row.includes(truncateBranch(branch, 20)));
+	}
+	config.footerSegments.truncateGitBranch = false;
+	for (const format of ["basename", "full"] as const) {
+		config.footerCwdFormat = format;
+		for (const row of rows(180)) {
+			assert.ok(row.includes(format === "full" ? `@ ${cwd}` : "@ project"));
+			assert.ok(row.includes(branch));
+		}
+		for (const row of rows(24)) assert.ok(visibleWidth(row) <= 24);
+	}
+});
+
 test("narrow plain and inline footers keep cwd before runtime and context", () => {
 	let cwd = "/work/projects/pi-open-tui";
 	const { component, handle } = footerFixture({
