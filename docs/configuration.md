@@ -45,6 +45,10 @@ For example, `"toolView": { "mode": "compact", "extensionTools": true, "exclude"
 
 ### Footer options
 
+The top-level `footerCwdFormat` setting in `open-tui.json` is edited in JSON only; it has no settings-dialog row. It accepts `"auto"` (default, full home-relative path when space allows, then directory name), `"basename"` (directory name at every width), or `"full"` (absolute path without `~`, shortening path components when needed). All three modes can shorten further in narrow rows.
+
+Git branches display in full when space allows. Under pressure they first shorten to 20 display columns while retaining status counts, then shrink further as needed. Within the Git segment, status counts take precedence over the branch name. Detached HEAD keeps its short hash and sheds an optional tag first. These rules apply to both footer layouts without an extra setting.
+
 All keys below are booleans inside `footerSegments`.
 
 | Key | Default | Content or effect |
@@ -140,6 +144,10 @@ Tab/Shift+Tab 或 ←/→ 切页，↑/↓ 或 Page Up/Page Down 移动，Enter/
 
 ### 底栏选项
 
+`open-tui.json` 中的顶层配置 `footerCwdFormat` 仅在 JSON 中编辑，设置界面没有对应行。可设为 `"auto"`（默认，空间足够时显示完整的主目录相对路径，变窄时显示目录名）、`"basename"`（始终显示目录名）或 `"full"`（不使用 `~` 的绝对路径，必要时缩短路径组成部分）。三种模式都会在窄行中进一步缩短。
+
+Git 分支在空间足够时完整显示；空间紧张时先缩短到 20 个显示列并保留状态计数，再按需继续缩短。Git 片段内部优先保留状态计数，再保留分支名。分离 HEAD 会保留短哈希，优先收起可选标签。这些规则适用于两种底栏布局，无需额外设置。
+
 下面各键均为 `footerSegments` 内的布尔值。
 
 | 键 | 默认值 | 内容或作用 |
@@ -209,6 +217,7 @@ The complete default configuration is shared by both language references. Set `s
   "icons": {
     "mode": "auto"
   },
+  "footerCwdFormat": "auto",
   "footerSegments": {
     "cwd": true,
     "hostname": false,

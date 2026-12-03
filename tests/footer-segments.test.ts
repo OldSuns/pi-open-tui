@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
 import { channel } from "node:diagnostics_channel";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { setImmediate as nextTurn } from "node:timers/promises";
+import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import test from "node:test";
 import {
 	createAgentSessionFromServices,
@@ -66,7 +67,8 @@ async function withHost(
 				const absolute = resolve(directory);
 				assert.ok(absolute.startsWith(resolve(tmpdir()) + sep));
 				assert.ok(absolute.split(sep).at(-1)?.startsWith("pi-footer-segments-"));
-				await rm(absolute, { recursive: true, force: true });
+				// A Git read already in flight can briefly retain the directory on Windows.
+				await rm(absolute, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 			}
 		}
 	}
@@ -238,6 +240,44 @@ function assertOrder(text: string, labels: readonly string[]): void {
 const anchors: readonly FooterBuiltinSegment[] = [
 	"cwd", "hostname", "sessionName", "git", "runtime", "timer", "context", "model", "tokens", "cost",
 ];
+
+test("real Pi fits contributions beside adaptive Git identity and status", async () => {
+	const branch = `feature/${"x".repeat(50)}`;
+	const gitProject: ExtensionFactory = (pi) => {
+		pi.on("session_start", async (_event, ctx) => {
+			const git = (...args: string[]) => promisify(execFile)("git", args, { cwd: ctx.cwd });
+			await git("init", "-b", branch);
+			await git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "snapshot");
+		});
+	};
+	await withHost(true, async ({ footer, frame, toggle, publish }) => {
+		await toggle("Footer", "CWD");
+		await toggle("Footer", "Git branch");
+		await toggle("Footer", "Git status");
+		const deadline = performance.now() + 10_000;
+		while (!/\[\?\d+\]/.test(stripAnsi(footer(240)[0]!))) {
+			assert.ok(performance.now() < deadline, "Git status did not refresh");
+			await delay(10);
+		}
+		const status = stripAnsi(footer(240)[0]!).match(/\[\?\d+\]/)![0];
+		publish({ key: "review:cpu", position: { row: 1, side: "right" }, text: "CPU 10%", priority: 5 });
+		for (const inline of [false, true]) {
+			if (inline) await toggle("General", "Footer in editor border");
+			const row = (budget: number) => stripAnsi(inline ? frame(budget + 9)[0]! : footer(budget)[0]!);
+			assert.ok(row(120).includes(branch), row(120));
+			assert.ok(!row(40).includes(branch), row(40));
+			for (const width of [40, 18]) {
+				assert.ok(row(width).includes(status), row(width));
+				assert.ok(row(width).includes("CPU 10%"), row(width));
+			}
+			// Pi's editor keeps a cursor cell at width zero; footer-only zero is covered separately.
+			for (let width = inline ? 1 : 0; width <= 120; width++) {
+				const lines = inline ? frame(width) : footer(width);
+				for (const line of lines) assert.ok(visibleWidth(line) <= width, `${inline ? "inline" : "plain"} ${width}: ${stripAnsi(line)}`);
+			}
+		}
+	}, [gitProject]);
+});
 
 test("real Pi skips hidden runtime probes and refreshes when the footer is enabled again", async (t) => {
 	const children: Array<{ child: ChildProcess; closed: Promise<void> }> = [];

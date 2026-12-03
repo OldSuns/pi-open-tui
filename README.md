@@ -69,6 +69,8 @@ Selecting **Tool view: Compact** reveals **Compact extension tools** as a child 
 
 The header provides model and project context with command hints. The two main footer rows keep location, Git state, runtime, a working/done timer, context usage, model details, tokens, and cost visible as space allows. Fields can be toggled individually; the layout shortens or hides lower-priority information in narrow terminals.
 
+Both footer layouts show the full home-relative working directory and Git branch when space allows. As the row fills, paths compact to the directory name and branches shorten before lower-priority fields are dropped. Git status counts take precedence over the branch name within the Git segment. For a fixed directory-name or absolute-path preference, set the JSON-only `footerCwdFormat` option in the [configuration reference](docs/configuration.md#footer-options).
+
 Git status refreshes after tool execution, including commits on the current branch. Rapid tool activity is combined into periodic refreshes, with any pending refresh expedited when the agent run ends.
 
 In projects Pi marks as trusted, the footer reads the Python version recorded in `pyvenv.cfg` from `.venv` in the working directory, then from `VIRTUAL_ENV` if there is no project environment. This works with uv without activation or running the virtual environment's interpreter. If `.venv` is absent and `VIRTUAL_ENV` is unset or empty, the footer queries `python3 --version` using PATH, with the OS temporary directory as the working directory. Untrusted projects or unavailable versions show only the Python symbol. Reload Pi after changing environments to refresh the display.

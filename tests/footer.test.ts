@@ -3,7 +3,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { channel } from "node:diagnostics_channel";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, parse, posix, resolve, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
 import test, { type TestContext } from "node:test";
 import { promisify } from "node:util";
@@ -24,7 +24,9 @@ import { detectNerdFont, resolveGlyphs, resolveIconMode, runtimeSymbol } from ".
 import { clearRuntimeCache, readRuntimeInfo } from "../extensions/open-tui/runtime.ts";
 import { getModelMeta, getUsageTotals, invalidateUsageCache, type FooterState } from "../extensions/open-tui/state.ts";
 import {
+	basenamePath,
 	fitSegmentsByPriority,
+	formatCwd,
 	sanitizeStatusPreservingStyles,
 	stripAnsi,
 	truncateBranch,
@@ -355,6 +357,28 @@ test("branch truncation preserves the branch prefix", () => {
 	assert.equal(truncateBranch("main", 20), "main");
 });
 
+test("path helpers use explicit native separators and preserve roots", () => {
+	for (const [style, value, expected] of [
+		[posix, "/", "/"],
+		[posix, "/work/project\\draft/", "project\\draft"],
+		[posix, "~", "~"],
+		[win32, "C:\\", "C:\\"],
+		[win32, "C:\\work\\project\\", "project"],
+		[win32, "C:/work/project/", "project"],
+		[win32, "\\\\server\\share\\", "share"],
+	] as const) {
+		assert.equal(basenamePath(value, style), expected);
+	}
+	assert.equal(truncatePath("/long-parent/project\\draft", 24, posix), "/.../project\\draft");
+	assert.equal(truncatePath("C:\\long-parent\\project", 18, win32), "C:\\...\\project");
+	for (const style of [posix, win32]) {
+		const value = style.join(style === posix ? "/" : "C:\\", "很长的父目录", "项目😀");
+		for (let width = 0; width <= 120; width++) {
+			assert.ok(visibleWidth(truncatePath(value, width, style)) <= width);
+		}
+	}
+});
+
 test("cwd path truncation keeps head and tail segments", () => {
 	assert.equal(truncatePath("~/projects/pi-open-tui", 30), "~/projects/pi-open-tui");
 	assert.equal(truncatePath("~/projects/pi-open-tui", 18), "~/.../pi-open-tui");
@@ -504,6 +528,117 @@ function footerFixture(options: {
 	return { component, config, state, handle };
 }
 
+function topRows(fixture: ReturnType<typeof footerFixture>, width: number): string[] {
+	const { left, right } = fixture.handle.renderInline(width)!.top;
+	return [fixture.component.render(width)[0]!, [left, right].filter(Boolean).join(" ")]
+		.map((row) => stripAnsi(row).trimEnd());
+}
+
+test("both footer layouts use available row space before compacting long branches", () => {
+	const branch = `feature/${"x".repeat(50)}`;
+	const fixture = footerFixture({
+		cwd: () => join(parse(process.cwd()).root, "p"),
+		state: { git: { ...emptyGitStatus(), branch } },
+	});
+	for (const row of topRows(fixture, 120)) assert.ok(row.includes(branch), row);
+	fixture.state.runtime = { name: "nodejs", version: "24.6.0" };
+	fixture.state.git.branch = `feature/${"x".repeat(72)}`;
+	for (const row of topRows(fixture, 100)) {
+		assert.ok(row.includes(truncateBranch(fixture.state.git.branch, 20)), row);
+		assert.ok(row.includes("node 24.6.0"), row);
+		assert.ok(row.includes("0.0%"), row);
+	}
+});
+
+test("Git fitting reserves status before branch identity and keeps brackets balanced", () => {
+	const branch = "feature/a-long-branch-name-for-status-fitting";
+	const fixture = footerFixture({ state: { git: { ...emptyGitStatus(), branch, modified: 2, staged: 3 } } });
+	fixture.config.footerSegments.cwd = false;
+	fixture.config.footerSegments.context = false;
+	for (const row of topRows(fixture, 36)) assert.ok(row.includes(`${truncateBranch(branch, 20)} [!2 A3]`), row);
+	for (const row of topRows(fixture, 22)) {
+		assert.ok(row.startsWith("* feat"), row);
+		assert.ok(row.endsWith("... [!2 A3]"), row);
+	}
+	for (const row of topRows(fixture, 12)) assert.equal(row, "[!2 A3]");
+	for (const row of topRows(fixture, 6)) assert.match(row, /^\[.*\]$/);
+	fixture.config.footerSegments.gitBranch = false;
+	for (const row of topRows(fixture, 120)) assert.equal(row, "[!2 A3]");
+	fixture.config.footerSegments.gitBranch = true;
+	fixture.config.footerSegments.gitStatus = false;
+	for (const row of topRows(fixture, 22)) {
+		assert.ok(row.startsWith("* feature/"), row);
+		assert.ok(row.endsWith("..."), row);
+		assert.ok(!row.includes("["), row);
+	}
+});
+
+test("detached HEAD sheds its tag before its identity and yields to status atomically", () => {
+	const fixture = footerFixture({ state: { git: {
+		...emptyGitStatus(), modified: 2,
+		commit: { detached: true, oid: "123456789abcdef", tag: "release-with-a-long-tag" },
+	} } });
+	fixture.config.footerSegments.cwd = false;
+	fixture.config.footerSegments.context = false;
+	for (const row of topRows(fixture, 120)) assert.ok(row.includes("HEAD 1234567 release-with-a-long-tag [!2]"), row);
+	for (const row of topRows(fixture, 24)) assert.equal(row, "* HEAD 1234567 [!2]");
+	for (const row of topRows(fixture, 16)) assert.equal(row, "[!2]");
+	fixture.config.footerSegments.gitStatus = false;
+	for (const row of topRows(fixture, 10)) assert.equal(row, "* HEAD");
+});
+
+test("CWD formats retain their meaning at wide, medium and narrow widths", (t) => {
+	preserveEnvironment(t, ["HOME", "USERPROFILE"]);
+	const home = resolve("footer-home");
+	process.env.HOME = home;
+	process.env.USERPROFILE = home;
+	let cwd = join(home, "long-parent-directory", "project");
+	const fixture = footerFixture({ cwd: () => cwd });
+	fixture.config.footerSegments.context = false;
+	for (const format of ["auto", "basename", "full"] as const) {
+		fixture.config.footerCwdFormat = format;
+		const displayed = format === "full" ? cwd : format === "auto" ? formatCwd(cwd) : "project";
+		for (const row of topRows(fixture, 240)) assert.equal(row, `@ ${displayed}`);
+		for (const row of topRows(fixture, 30)) {
+			if (format === "full") {
+				assert.ok(row.includes("..."), row);
+				assert.notEqual(row, "@ project");
+			} else assert.equal(row, "@ project");
+		}
+		for (const row of topRows(fixture, 6)) assert.match(row, /^@ /);
+	}
+	for (const value of [home, parse(home).root, join(home, "project") + "/"]) {
+		cwd = value;
+		for (const format of ["auto", "basename", "full"] as const) {
+			fixture.config.footerCwdFormat = format;
+			const expected = format === "auto" ? formatCwd(cwd) : format === "full" ? cwd : basenamePath(cwd);
+			for (const row of topRows(fixture, 240)) assert.equal(row, `@ ${expected}`);
+		}
+	}
+	if (process.platform !== "win32") {
+		cwd = "/work/project\\draft";
+		fixture.config.footerCwdFormat = "basename";
+		for (const row of topRows(fixture, 120)) assert.equal(row, "@ project\\draft");
+	}
+});
+
+test("Unicode paths and Git identities remain bounded across every narrow width", () => {
+	const branch = `feature/${"示例😀".repeat(20)}`;
+	const fixture = footerFixture({
+		cwd: () => resolve("很长的父目录", "项目😀".repeat(12)),
+		state: { git: { ...emptyGitStatus(), branch, modified: 123, untracked: 456 } },
+	});
+	for (let width = 0; width <= 120; width++) {
+		const shortened = truncateBranch(branch, width);
+		assert.ok(visibleWidth(shortened) <= width);
+		assert.doesNotMatch(shortened, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+		for (const format of ["auto", "basename", "full"] as const) {
+			fixture.config.footerCwdFormat = format;
+			for (const row of topRows(fixture, width)) assert.ok(visibleWidth(row) <= width, `${format}: ${width}: ${row}`);
+		}
+	}
+});
+
 test("narrow plain and inline footers keep cwd before runtime and context", () => {
 	let cwd = "/work/projects/pi-open-tui";
 	const { component, handle } = footerFixture({
@@ -514,7 +649,7 @@ test("narrow plain and inline footers keep cwd before runtime and context", () =
 	// The footer compacts the cwd to its basename before dropping segments.
 	const out = component.render(59).join("\n");
 	assert.ok(out.includes("pi-o"), `cwd basename prefix missing\n${out}`);
-	assert.ok(!out.includes("~/work/projects"), `full cwd should be compacted\n${out}`);
+	assert.ok(!out.includes(formatCwd(cwd)), `full cwd should be compacted\n${out}`);
 
 	// A short basename fits intact even at the width where context is dropped.
 	// Git must stay beside cwd rather than being popped into the context slot.

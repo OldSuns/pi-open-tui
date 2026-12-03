@@ -210,9 +210,7 @@ test("keeps the changed setting selected", async () => {
 
 	settings.component.handleInput("\t");
 	settings.component.handleInput("\t");
-	settings.component.handleInput("\x1b[B");
-	settings.component.handleInput("\x1b[B");
-	settings.component.handleInput("\x1b[B");
+	settings.press("\x1b[B", 3);
 	assert.match(selectedLine(settings.component), /Git branch/);
 
 	settings.component.handleInput("\r");
@@ -225,15 +223,30 @@ test("remembers the selection for each tab", async () => {
 
 	settings.component.handleInput("\t");
 	settings.component.handleInput("\t");
-	settings.component.handleInput("\x1b[B");
-	settings.component.handleInput("\x1b[B");
-	settings.component.handleInput("\x1b[B");
+	settings.press("\x1b[B", 3);
 	settings.component.handleInput("\t");
 	settings.component.handleInput("\t");
 	settings.component.handleInput("\t");
 	settings.component.handleInput("\t");
 
 	assert.match(selectedLine(settings.component), /Git branch/);
+});
+
+test("preserves the JSON-only CWD format when changing settings", async (t) => {
+	const agentDir = temporaryDirectory(t, "open-tui-cwd-format-");
+	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	for (const format of ["auto", "basename", "full"] as const) {
+		const config = structuredClone(DEFAULT_CONFIG);
+		config.footerCwdFormat = format;
+		assert.equal(saveConfig(config), true);
+		const settings = await openSettings(loadConfig());
+		settings.press("\t", 2);
+		settings.press(" ");
+		assert.equal(settings.getConfig().footerCwdFormat, format);
+		assert.equal(saveConfig(settings.getConfig()), true);
+		assert.equal(loadConfig().footerCwdFormat, format);
+	}
 });
 
 test("toggles live TPS from the Footer tab", async () => {
@@ -374,7 +387,7 @@ test("configures the hostname footer segment", async () => {
 	const settings = await openSettings();
 	settings.component.handleInput("\x1b[C");
 	settings.component.handleInput("\x1b[C");
-	settings.component.handleInput("\x1b[B");
+	settings.press("\x1b[B");
 	assert.match(selectedLine(settings.component), /Hostname/);
 
 	settings.component.handleInput(" ");
@@ -481,6 +494,7 @@ test("normalizes invalid settings values", (t) => {
 	writeFileSync(join(agentDir, "open-tui.json"), JSON.stringify({
 		settingsLanguage: "de",
 		cursorStyle: "invalid",
+		footerCwdFormat: "invalid",
 		header: "no",
 		inlineFooter: "yes",
 		copyButtons: "no",
@@ -491,6 +505,7 @@ test("normalizes invalid settings values", (t) => {
 	const loaded = loadConfig();
 	assert.equal(loaded.settingsLanguage, "en");
 	assert.equal(loaded.cursorStyle, "block");
+	assert.equal(loaded.footerCwdFormat, "auto");
 	assert.equal(loaded.header, true);
 	assert.equal(loaded.inlineFooter, false);
 	assert.equal(loaded.copyButtons, true);

@@ -1,4 +1,4 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import path, { isAbsolute, relative, resolve, sep } from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import {
@@ -31,40 +31,42 @@ export function formatCwd(cwd: string): string {
 	return rel === "" ? "~" : `~${sep}${rel}`;
 }
 
-export function basenamePath(path: string): string {
-	return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+export function basenamePath(value: string, pathStyle = path): string {
+	return pathStyle.basename(value) || pathStyle.parse(value).root || value;
 }
 
 /** Truncate branch names from the end so prefixes like `fix/` stay visible. */
 export function truncateBranch(branch: string, maxLen: number): string {
-	if (branch.length <= maxLen) return branch;
-	if (maxLen <= 3) return "...".slice(0, maxLen);
-	return `${branch.slice(0, maxLen - 3)}...`;
+	return stripAnsi(truncateToWidth(branch, Math.max(0, maxLen), "..."));
 }
 
-export function truncatePath(path: string, maxLen: number): string {
+export function truncatePath(value: string, maxLen: number, pathStyle = path): string {
 	// `maxLen` is a terminal-column budget, so every comparison here must use
 	// display width. Comparing String.length let wide (CJK) paths stay wider than
 	// the budget: for a basename of 4 characters but 8 columns, `truncatePath`
 	// returned it unchanged, so fitSegmentsByPriority's `while (totalW() > maxW)`
 	// loop never made progress and livelocked the renderer at 100% CPU.
-	if (visibleWidth(path) <= maxLen) return path;
-	if (maxLen <= 3) return "...".slice(0, maxLen);
-	const sepChar = path.includes("/") ? "/" : "\\";
-	const parts = path.split(/[\\/]/);
-	if (parts.length <= 2) return truncateToWidth(path, maxLen, "...");
+	if (visibleWidth(value) <= maxLen) return value;
+	if (maxLen <= 3) return "...".slice(0, Math.max(0, maxLen));
+	const sepChar = pathStyle.sep === "/" || value.includes("/") ? "/" : "\\";
+	const root = pathStyle.parse(value).root;
+	const parts = value.slice(root.length).split(pathStyle.sep === "/" ? /\// : /[\\/]/).filter(Boolean);
+	if (parts.length <= 1) return truncateToWidth(value, maxLen, "...");
 	// Keep first segment (e.g. ~) and as many trailing segments as fit.
+	const head = root || `${parts.shift()!}${sepChar}`;
+	const prefix = `${head}...${sepChar}`;
+	const tailBudget = maxLen - visibleWidth(prefix);
+	if (tailBudget <= 3) return truncateToWidth(value, maxLen, "...");
 	const tail: string[] = [];
 	let tailLen = 0;
-	for (let i = parts.length - 1; i >= 1; i--) {
+	for (let i = parts.length - 1; i >= 0; i--) {
 		const seg = parts[i]!;
-		if (tailLen + visibleWidth(seg) + 4 > maxLen) break;
+		const nextLen = tailLen + visibleWidth(seg) + (tail.length > 0 ? 1 : 0);
+		if (nextLen > tailBudget) break;
 		tail.unshift(seg);
-		tailLen += visibleWidth(seg) + 1;
+		tailLen = nextLen;
 	}
-	const head = parts[0]!;
-	const result = `${head}${sepChar}...${sepChar}${tail.join(sepChar)}`;
-	return visibleWidth(result) > maxLen ? truncateToWidth(result, maxLen, "...") : result;
+	return prefix + (tail.length > 0 ? tail.join(sepChar) : truncateToWidth(parts.at(-1)!, tailBudget, "..."));
 }
 
 export function finiteOrZero(value: unknown): number {
