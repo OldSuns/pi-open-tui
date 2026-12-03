@@ -4,200 +4,250 @@
 
 ## English
 
-Feature examples and everyday controls are in the [README](../README.md). All settings and defaults are in the [configuration reference](./configuration.md#english). This document explains the measurements, rendering rules, and integration boundaries behind those features.
+For feature overviews and everyday controls, see the [README](../README.md). For all settings and defaults, see the [configuration reference](./configuration.md#english). This document dives into the internals behind those features: measurement formulas, rendering rules, lifecycle management, and compatibility boundaries.
 
 ### Lifecycle and data sources
 
-[index.ts](../extensions/open-tui/index.ts) connects Pi events to the UI. At session start it loads settings and, when enabled in a TUI context, installs the footer, editor decoration, Copy-button integration, and the header if `header` is also enabled. Tool renderers are registered separately; configuration is loaded early when Pi rebuilds a resumed transcript before `session_start`.
+[index.ts](../extensions/open-tui/index.ts) wires Pi events into the UI. At `session_start`, it loads the configuration and—when enabled in a TUI context—mounts the footer, editor decoration, Copy-button integration, and header (if `header` is enabled). Tool renderers are registered separately; because Pi can rebuild a resumed transcript before `session_start`, config is read early when needed.
 
-The working timer requests a redraw every 250 ms while an agent run is active. Git and runtime reads capture a session generation; their results are discarded if the session has changed or shut down. Shutdown stops the timer, deactivates footer contributions, and removes the installed UI. Compact tool activity timers are stopped when execution ends or the session shuts down. See [session-lifecycle.ts](../extensions/open-tui/session-lifecycle.ts) for the generation guard.
+While an agent run is active, the working timer requests a redraw every 250 ms. Async Git and runtime reads capture a session generation token so stale results are discarded if the session switches or shuts down (see [session-lifecycle.ts](../extensions/open-tui/session-lifecycle.ts)). On shutdown, timers stop, contributed footer segments are deactivated, UI components unmount cleanly, and compact tool animations halt.
 
-- [git.ts](../extensions/open-tui/git.ts) parses `git status --porcelain=v1 --branch` and reads commit, tag, and stash information as requested. Each Git command has a two-second timeout. A failed status read produces an empty Git state. Turning off both branch and status display avoids the refresh; `gitCommit` only adds a tag to the detached branch display.
-- [git-refresh.ts](../extensions/open-tui/git-refresh.ts) serializes Git reads. Tool completion requests a refresh with a 500 ms minimum interval between starts, retaining a trailing request during bursts or in-flight reads. Agent completion expedites pending work; session start, branch changes, and settings changes request an immediate read. Session changes, shutdown, and UI disablement cancel queued work and invalidate old results. Tool events do not trigger runtime detection, and idle changes made outside Pi are not polled.
-- [runtime.ts](../extensions/open-tui/runtime.ts) chooses the first matching definition from its ordered list of 50+ runtimes and environments. It checks project files, folders, extensions, and environment variables in the working directory. Version commands have a 2.5-second timeout and use a cache keyed by directory, runtime, and a fingerprint of relevant files and environment values. Unavailable versions leave the runtime symbol visible. Runtime detection runs only when the extension and its runtime segment are enabled. Turning the segment back on refreshes its value.
-- [state.ts](../extensions/open-tui/state.ts) reads model metadata and session usage. Usage is cached by session manager and leaf ID, with invalidation on message completion, compaction, tree changes, and session start.
+#### Data modules
 
-Python version detection requires `ctx.isProjectTrusted()` to be true. It checks the working directory's `.venv` first, then `VIRTUAL_ENV`. An environment is selected if it contains `pyvenv.cfg` or an interpreter entry (`Scripts/python.exe` on Windows, `bin/python` or `bin/python3` on macOS/Linux). If the selected environment has no interpreter file or has no readable `version` or `version_info` in `pyvenv.cfg`, the footer shows only the Python symbol. A dangling interpreter link still selects its environment. Python metadata is reread on each refresh without executing the environment's interpreter. When `.venv` is absent and `VIRTUAL_ENV` is unset or empty, detection runs `python3 --version` with the inherited PATH and `os.tmpdir()` as the working directory. Both values are included in the fallback's cache fingerprint. The footer does not show `.python-version` declarations as installed versions.
+- **Git parsing ([git.ts](../extensions/open-tui/git.ts))**: Parses `git status --porcelain=v1 --branch` and reads commit, tag, and stash metadata as needed. Every Git command has a 2-second timeout, and failed reads fall back to an empty Git state. Disabling both `gitBranch` and `gitStatus` skips refreshes completely; `gitCommit` only adds a tag to detached `HEAD` output.
+- **Git refresh scheduling ([git-refresh.ts](../extensions/open-tui/git-refresh.ts))**: Serializes Git commands so reads never overlap. Tool completions trigger a refresh with a 500 ms minimum interval between starts, coalescing bursts into one trailing refresh. Agent completion expedites any pending refresh, while session start, branch switches, and settings changes request an immediate read. Session changes, shutdown, or disabling the UI cancel queued work and invalidate in-flight results. Tool runs do not trigger runtime re-detection, and external changes made while Pi is idle are not polled.
+- **Runtime detection ([runtime.ts](../extensions/open-tui/runtime.ts))**: Walks an ordered list of 50+ runtimes and picks the first match based on files, folders, extensions, and environment variables in the working directory. Version commands use a 2.5-second timeout and cache results by directory, runtime, and a fingerprint of relevant files/env vars. If a version lookup fails, the runtime icon still renders. Detection only runs when both the extension and `footerSegments.runtime` are enabled, and re-enabling the segment refreshes it.
+- **Session state ([state.ts](../extensions/open-tui/state.ts))**: Reads model metadata and session usage. Usage totals are cached per session manager and leaf ID, invalidating on message completion, compaction, tree changes, and session start.
+
+#### Python version detection
+
+Python version lookups require `ctx.isProjectTrusted()` to be `true`:
+
+1. **Project `.venv` first, then `VIRTUAL_ENV`**: An environment matches if it contains `pyvenv.cfg` or an interpreter path (`Scripts/python.exe` on Windows; `bin/python` or `bin/python3` on macOS/Linux). Even a dangling interpreter symlink still selects that environment.
+2. **Metadata without execution**: `pi-open-tui` reads `version` or `version_info` directly from `pyvenv.cfg` on each refresh—never executing the virtual environment's interpreter. If the chosen environment has no interpreter file or no readable version in `pyvenv.cfg`, only the Python icon is shown.
+3. **System fallback**: Only when `.venv` is absent and `VIRTUAL_ENV` is unset or empty does detection run `python3 --version` using the inherited `PATH` and `os.tmpdir()` as the working directory (both are included in the fallback cache fingerprint). `.python-version` files are never treated as installed versions.
 
 ### Editor and layout
 
-[editor.ts](../extensions/open-tui/editor.ts) decorates the same editor instance, retaining input callbacks, completion, and ghost text. It requires native-style borders plus focus, border-color, mouse, and padding capabilities. An initial render probes for the borders; missing capabilities, an unrecognized layout, or a failing probe leave the editor undecorated. Each framed render checks the borders again. If they disappear, that render uses the full requested width without frame mouse offsets; framing resumes when the borders return.
+#### Editor framing and cursor styles
 
-Factories registered through the current `ctx.ui.setEditorComponent()` API can run before or after open-tui. Runtime replacements are decorated when Pi mounts them, including replacements from a fresh shortcut context. Temporary dialogs are left alone. Cleanup restores owned methods and preserves the latest editor factory, including wrappers registered later. This ordering guarantee does not extend to header/footer replacement or extensions that bypass the current registration API with a saved setter or replace its methods.
+[editor.ts](../extensions/open-tui/editor.ts) decorates the existing editor instance in place so input callbacks, completions, and ghost text keep working untouched. To be framed, an editor must expose native-style borders alongside focus, border-color, mouse, and padding hooks. An initial probe checks for those borders—if capabilities are missing, the layout isn't recognized, or the probe throws, the editor stays undecorated. Each framed render re-checks the borders; if they temporarily disappear, that render falls back to full width without frame mouse offsets and resumes framing once borders return.
 
-Block mode uses the editor's existing cursor behavior. Bar and underline modes enable the terminal hardware cursor and request its shape with terminal escape sequences. Terminal support is required; cleanup restores the prior hardware-cursor visibility.
+Editor factories registered via the current `ctx.ui.setEditorComponent()` API work regardless of whether they load before or after `pi-open-tui`. Runtime editor replacements (including those triggered from a fresh shortcut context) are decorated when mounted, while temporary dialogs are left untouched. Cleanup restores only methods still owned by `pi-open-tui`, preserving the latest factory and any later wrappers. This ordering guarantee does not apply to header/footer replacements or extensions that bypass the current registration API with a saved setter or direct method patches.
 
-[footer.ts](../extensions/open-tui/footer.ts) and [utils.ts](../extensions/open-tui/utils.ts) fit content by visible terminal width. Without contributed segments, the first row tries compact forms (directory basename, context percentage, timer without live TPS) before shrinking or dropping runtime/context, then Git, session name, hostname/timer, and finally the directory. The second row prioritizes statistics over the model label.
+For cursor shapes, **Block** keeps the editor's native cursor behavior, while **Bar** and **Underline** enable the terminal's hardware cursor and emit cursor-shape escape sequences (requiring terminal support). Cleanup restores the previous hardware-cursor visibility.
 
-Inline mode puts session name and Git on the top-left border; the directory starts the right-hand group, followed by host, runtime, timer, and context. Model details remain bottom-left, with token/cost data bottom-right. A compatible framed editor is needed; otherwise the footer stays separate. Extension status rows remain outside the frame and may wrap. Styled statuses preserve their ANSI colors, while unstyled statuses use the muted theme color; terminal commands and line breaks are filtered.
+#### Responsive footer layout
 
-Contributed main-row segments use the shared width and priority rules in the [footer API reference](./footer-segments.md#placement-and-width). Hiding a built-in field does not remove its anchor. Footer replacement, disablement, or session shutdown invalidates the contribution lifecycle; contributors must republish for a new lifecycle.
+[footer.ts](../extensions/open-tui/footer.ts) and [utils.ts](../extensions/open-tui/utils.ts) fit segments against visible terminal width:
+
+- **Regular two-row footer**: When no external segments are present, row 1 compacts fields first (directory basename, context percentage only, timer without live TPS) before shrinking or dropping runtime/context, then Git, session name, hostname/timer, and finally the directory. Row 2 prioritizes token/cost statistics over the model label.
+- **Inline mode (`inlineFooter: true`)**: Moves row 1 into the top editor border (session name and Git on the left; directory, hostname, runtime, timer, and context on the right) and row 2 into the bottom border (model on the left; tokens and cost on the right). If no compatible framed editor is active, the footer automatically stays separate.
+- **Extension status rows**: Always render outside the editor frame and may wrap. Styled statuses preserve ANSI colors; unstyled statuses use the muted theme color. Control sequences and line breaks are stripped.
+- **Contributed main-row segments**: Follow the shared width and priority rules in [Extension footer segments](./footer-segments.md#placement-and-width). Hiding a built-in field leaves its anchor usable. Replacing the footer, disabling the extension, or shutting down the session invalidates the contribution lifecycle—contributors must republish once a new lifecycle starts.
 
 ### Usage and telemetry
 
-Footer totals include assistant messages, usage reported by tool results, standalone usage entries such as cache warming, compaction, and branch summaries. Input is displayed as uncached input plus cache reads: `U = input + cacheWrite`, `R = cacheRead`, for example `12k (U 2k + R 10k)`. Cost sums the recorded `usage.cost.total` values.
+#### Session totals in the footer
 
-The cache-hit percentage uses the latest assistant response: `cacheRead / (input + cacheRead + cacheWrite) × 100`. It is not a cumulative hit rate and is omitted when cache usage has never been reported or the latest response lacks a usable denominator.
+Footer totals aggregate assistant messages, tool-reported usage, standalone usage entries (such as cache warming), compaction, and branch summaries. Input tokens are split into uncached input (`U = input + cacheWrite`) and cache reads (`R = cacheRead`), e.g. `12k (U 2k + R 10k)`. Cost sums all recorded `usage.cost.total` values.
 
-[telemetry.ts](../extensions/open-tui/telemetry.ts) combines measured assistant turns into one notification at `agent_settled`:
+The cache-hit percentage reflects only the **latest assistant response**: `cacheRead / (input + cacheRead + cacheWrite) × 100`. It is not a cumulative session average and is omitted if no cache usage has been reported or the latest response has no valid denominator.
 
-| Field | Calculation and limits |
+#### End-of-run telemetry notification
+
+[telemetry.ts](../extensions/open-tui/telemetry.ts) combines all measurable assistant turns into a single notification at `agent_settled`:
+
+| Metric | Formula and boundaries |
 | --- | --- |
-| TPS | Sum of provider-reported assistant output tokens divided by summed generation seconds, from each `turn_start` to the assistant `message_end`. Includes TTFT, reasoning, buffering, and stalls; excludes tool execution between turns. Displays `—` without output tokens or measurable generation time |
-| TTFT | First measured turn's start to its first nonempty text, thinking, or tool-call-argument delta. If only final output usage arrives, message completion is the available first-output timestamp |
-| Duration | Elapsed time from `agent_start` to `agent_settled`, including tools |
-| Tokens | Assistant usage in measured turns, with input separated into uncached (`input + cacheWrite`) and cache reads |
-| Stalls | Gaps of at least one second between nonempty stream updates after output begins. Consecutive qualifying gaps form one stall until a shorter gap occurs. The entire gap contributes to stall time; shown only when detected |
-| `$ / M` | `sum(usage.cost.total) / (sum(usage.totalTokens) / 1,000,000)`. An effective rate combining the reported input, output, and cache prices, not the session's total spend. Omitted without positive cost and token totals |
+| **TPS** | Sum of provider-reported assistant output tokens divided by total generation seconds (`turn_start` → assistant `message_end`). Includes TTFT, reasoning, provider buffering, and stalls; excludes tool execution between turns. Shows `—` when output tokens or measurable time are missing |
+| **TTFT** | Time from the first measured turn's `turn_start` to its first nonempty text, thinking, or tool-call-argument delta. If only final usage arrives with no streaming deltas, message completion is used instead |
+| **Duration** | Total elapsed time from `agent_start` to `agent_settled`, including tool execution |
+| **Tokens** | Assistant token usage across measured turns, with input split into uncached (`input + cacheWrite`) and cache reads |
+| **Stalls** | Gaps of ≥ 1 second between nonempty stream updates after output starts. Consecutive ≥ 1 s gaps merge into a single stall until a shorter gap arrives; the full gap counts toward stall duration. Shown only when at least one stall occurs |
+| **`$ / M`** | `sum(usage.cost.total) / (sum(usage.totalTokens) / 1,000,000)` — an effective blended rate across input, output, and cache tokens for the run (not cumulative session spend). Omitted without positive cost and token totals |
 
-A turn produces no measurement when it lacks a completed assistant message or observed output. Observed output means a nonempty streamed text, thinking, or tool-call delta, or a positive final output usage value. A run with no measured turns produces no notification. Provider buffering and missing usage data limit what the extension can report. The notification covers assistant turns, whereas footer totals include the additional session usage sources above.
+A turn is skipped if it lacks a completed assistant message or observed output (either a nonempty streamed text/thinking/tool-call delta or a positive final output token count). Runs with no measurable turns emit no notification. Provider buffering or omitted usage fields naturally limit what can be measured, and unlike footer totals, this notification covers assistant turns only.
 
-Live TPS uses streamed text, thinking, and tool-call arguments over a trailing two-second window. It estimates roughly four characters per token for Latin text/code and one token per CJK character. A stream pause makes the rate fall toward zero; during tool execution and between messages the last rate remains dimmed. It resets when the run settles. This estimate has its own `footerSegments.liveTps` switch and can differ from the provider-based final TPS.
+#### Live TPS estimate
+
+Live TPS estimates streaming speed from text, thinking, and tool-call argument chunks over a trailing 2-second window (~4 characters per token for Latin text/code, 1 token per CJK character). During a pause, the rate decays toward zero; during tool execution and between messages, the last rate stays visible in dim text until resetting at `agent_settled`. Because it is a client-side estimate, it can differ from the provider-reported final TPS and has its own `footerSegments.liveTps` toggle.
 
 ### Thinking labels
 
-[peek.ts](../extensions/open-tui/peek.ts) tracks idle, thinking, and done phases. It extracts the latest nonempty reasoning lines, normalizes whitespace, and strips terminal control sequences before display. The label is built using the width of the actual message component, so a layout extension can make it narrower than the terminal.
+[peek.ts](../extensions/open-tui/peek.ts) tracks `idle`, `thinking`, and `done` states. It extracts the latest nonempty reasoning lines, normalizes whitespace, and strips terminal control sequences before rendering. Width is measured against the actual message component rather than the raw terminal, so sidebar or split-layout extensions are handled properly.
 
-In two-line mode, a long latest logical line can occupy both rows; otherwise the previous and latest lines share the same indentation. Clipping retains the newest tail and respects visible width and grapheme boundaries. Answer text or assistant-message completion freezes the label at a check mark. After settlement, the native label returns after a short delay guarded against clearing a newer task's label. Pi's own Hide thinking toggle controls visibility.
+In 2-line mode, a long latest line wraps across both rows; otherwise the previous and latest lines align to the same indent. Clipping preserves the newest tail while respecting display width and grapheme boundaries. Once answer text arrives or the assistant message finishes, the spinner freezes into a checkmark. After the run settles, the native label returns after a brief delay (guarded so an older cleanup never wipes out a newer task's label). Visibility always defers to Pi's own Hide thinking toggle.
 
 ### Tool rendering
 
-[tool-view.ts](../extensions/open-tui/tool-view.ts) registers rendering wrappers, leaving execution, arguments, results, and model-visible content unchanged. Built-in summaries are selected only when Pi reports the tool source as `builtin`. A same-name replacement keeps its native renderer unless compact mode and `toolView.extensionTools` are both enabled, in which case it uses extension handling. `toolView.exclude` takes precedence over either category.
+[tool-view.ts](../extensions/open-tui/tool-view.ts) wraps tool rendering only—execution, arguments, results, and model-visible content are untouched. Built-in compact summaries apply only when Pi tags the tool source as `builtin`. Same-name replacement tools keep their native renderer unless both compact mode and `toolView.extensionTools` are enabled (in which case they use extension handling). `toolView.exclude` overrides both rules.
 
-Successful rows have dim text and a green dot. Pending dots are dim; running dots alternate between accent and dim once per second. Errors retain a red dot and summary. Shell output shows the latest three nonempty lines while running; failures retain the closing status and last output line. Known tool truncation notices are summarized without discarding arbitrary bracketed text or error messages.
-
-Completed rows reuse rendered lines until width, theme, icons, or invalidation changes them. Calls remain independent. Expansion uses the renderers Pi resolves, with generic argument/output components only for missing extension renderers. Inline images remain visible while collapsed because Pi renders them below the row.
+- **Status indicators**: Pending rows show a dim dot; running rows pulse between accent and dim once per second; completed rows use dim text with a green dot; errors keep a red dot and summary.
+- **Shell output**: Running commands display the latest 3 nonempty lines; failures preserve the exit status and final output line. Known tool truncation notices are summarized cleanly without stripping unrelated bracketed text or error messages.
+- **Caching and expansion**: Completed rows cache their rendered lines until width, theme, icons, or invalidation changes. Each call stays independent. Expanding a row uses Pi's resolved native renderer (falling back to generic argument/output components only if an extension lacks one). Inline images remain visible even when collapsed because Pi draws them below the row.
 
 #### Edit and write previews
 
-[tool-preview.ts](../extensions/open-tui/tool-preview.ts) parses Pi's actual edit diff. Malformed diffs have no guessed preview. Old and new code are syntax-highlighted separately, with red/green backgrounds for removed/added lines. Adjacent removed/added groups are paired for stronger changed-word highlighting when they share enough content.
+[tool-preview.ts](../extensions/open-tui/tool-preview.ts) parses Pi's actual edit diff (malformed diffs skip preview generation rather than guessing). Old and new code are syntax-highlighted independently with red/green line backgrounds, and adjacent removed/added blocks are paired for stronger inline word-diff highlights when they share enough content.
 
-Word matching is bounded to an edit distance of 256. Lines up to 512 characters have no wall-clock timeout, so scheduling delays do not remove their word highlights. Longer lines up to 4,096 characters use a five-millisecond timeout; larger or unmatched lines keep whole-line highlighting. Syntax highlighting has a separate input-size budget.
+To stay responsive, word matching caps edit distance at 256: lines up to 512 characters run without a wall-clock timeout (so OS scheduling jitter won't drop highlights), lines from 513 to 4,096 characters use a 5 ms budget, and longer or unmatched lines fall back to whole-line highlighting. Syntax highlighting enforces its own input-size budget.
 
-Write previews use the submitted content with line numbers on the normal background. New files and overwrites look the same; no old-file diff is synthesized. Only successful completed edit/write results get previews. Bodies show at most 16 rows, including context and ellipsis rows, followed by a hidden-row count and `Ctrl+O` hint. Compact previews truncate long lines with `…`; expanded rendering retains Pi's native behavior.
+Write previews render the submitted content with line numbers on the standard background—new files and overwrites look identical without synthesizing an old-file diff. Previews appear only on completed, successful `edit` / `write` calls, capped at 16 body rows (including context and ellipsis lines) plus a hidden-row count and `Ctrl+O` hint. Long preview lines truncate with `…` while collapsed; expanding restores Pi's native view.
 
-Built-in `codemode` rows skip the optional script options header in the call detail. Compact results show up to three recent nested calls with their status, key argument, and duration; earlier calls get a count and expansion hint. The summary shows script status, total calls, running/failed/cancelled counts, duration, image count, and a truncation marker when `details.fullOutputPath` is present. One output line follows, skipping Pi's script header and text/console separators. Failures show the last `Script error:` reason instead. Expansion uses Pi's native script, nested-call, output, and cost rendering. Native codemode rendering starts on expansion to avoid hidden script highlighting and timers.
+Built-in **`codemode`** rows omit the optional script options header from the call summary. Compact results show up to 3 recent nested calls (status, key argument, duration), with a count and expand hint for earlier ones, followed by script status, total calls, running/failed/cancelled counts, duration, image count, and a truncation marker when `details.fullOutputPath` exists. One output line follows (skipping Pi's script header and text/console separators), or the last `Script error:` reason on failure. Native `codemode` rendering initializes lazily on expansion to avoid hidden syntax-highlighting and timer overhead while collapsed.
 
-Built-in `tool_search` uses `details.loaded` for the loaded-tool count and a preview of up to three names. No matches and additional names have explicit summaries. Invalid metadata falls back to a generic summary. Expansion retains the full result using Pi's generic layout, since this tool has no dedicated native renderer.
+Built-in **`tool_search`** reads `details.loaded` to show the loaded count and up to 3 tool names, with clear messages for zero matches or additional tools (falling back to a generic summary if metadata is invalid). Because `tool_search` has no dedicated native renderer, expanding uses Pi's generic layout.
 
 #### Extension and FFF summaries
 
-With `toolView.extensionTools` enabled, unknown tools use generic summaries: nonempty text-line counts, image counts, duration, and the first text line. They do not receive edit/write previews. Truncation requires `details.truncation.truncated: true`; a valid total line count may replace the displayed count, but built-in-specific limit fields are not interpreted. Running rows show elapsed time even before a first result arrives.
+With `toolView.extensionTools` enabled, unrecognized tools get a generic summary: nonempty text line count, image count, duration, and the first text line (no edit/write previews). Truncation indicators require an explicit `details.truncation.truncated: true`; valid total line counts may replace the shown count, without interpreting built-in-only limit fields. Running rows display elapsed time even before the first partial result arrives.
 
-Native extension renderers start when a row is expanded. After collapse, hidden progress updates are skipped, but completion and error updates still reach previously initialized renderers so their timers can stop. Put tools that depend on native progress behavior in `toolView.exclude`.
+Native extension renderers initialize on first expansion. Once collapsed again, hidden progress updates are skipped, though completion and error events are still forwarded to already-initialized renderers so their internal timers can stop. Tools that rely on live native progress should be added to `toolView.exclude`.
 
-Recognized `@ff-labs/pi-fff` installations use search summaries. `ffgrep` and `fff-multi-grep` report this page's match count; `fffind` reports the total matching file count. These rules also cover FFF's `grep`/`find`/`multi_grep` override names. Summaries preserve pagination, fuzzy and regex-to-literal fallback, and capped weak-match hints; indexed file counts are not treated as matches.
-
-Recognition checks Pi's npm source metadata, the installed npm entry path, or the official `dmtrKovalenko/fff` GitHub source with its `packages/pi-fff/src/index.ts` entry point. Unrecognized sources or result metadata use the generic summary. Expansion preserves FFF's native output and its existing line-length limits.
+Recognized `@ff-labs/pi-fff` installations receive dedicated search summaries: `ffgrep` and `fff-multi-grep` report the current page's match count, and `fffind` reports the total matching file count (including FFF's `grep` / `find` / `multi_grep` overrides). Pagination, fuzzy/regex-to-literal fallbacks, and weak-match cap hints are preserved, and indexed file counts are never misreported as matches. Recognition checks Pi's npm source metadata, the installed npm entry path, or the official `dmtrKovalenko/fff` GitHub source with its `packages/pi-fff/src/index.ts` entry point; unrecognized sources or metadata fall back to the generic summary. Expanding preserves FFF's native output and line-length limits.
 
 ### Copy-button behavior
 
-[copy-buttons.ts](../extensions/open-tui/copy-buttons.ts) decorates Markdown code blocks and user messages in fullscreen mode. At a code block's rendering width below 8 columns, native fences are retained; from 8 through 15 columns, the frame has no label. A completed block can show `[Copy]` from 16 columns. Long code lines wrap inside the frame. The top/bottom borders replace the fence rows, and the label adds no extra row. Thinking blocks retain native fences; streaming blocks have a frame without a label.
+[copy-buttons.ts](../extensions/open-tui/copy-buttons.ts) adds clickable `[Copy]` controls to Markdown code blocks, user messages, and framed editor drafts in fullscreen mode.
 
-Each Markdown owner tracks block descriptors and occurrence-specific copy regions. Marker data survives Pi's block cache and is removed before display; occurrence matching restores source tabs that Pi normalizes for rendering. A policy change, such as streaming completion, invalidates the Markdown cache so labels appear without resizing. Repeated identical blocks still copy their own source occurrence.
+#### Code blocks and user messages
 
-The framed editor adds a label for nonempty drafts using its actual border-fill spans, preferring the bottom border and falling back to the top. The label needs ten free border cells (twelve columns for a plain frame), including padding and a border cell on each side; it never overwrites or reduces footer, working-status, or scroll content. Editors without `getExpandedText()` keep their frame but have no draft Copy button. Draft snapshots and clipboard payloads use `getExpandedText()` so folded pastes are copied in full, without trimming whitespace or copying completion/ghost text. Target changes, editor replacement, cleanup, and draft/terminal-size changes before release invalidate a held click. The existing fullscreen release hook clears the temporary selection and prevents a successful Copy gesture from moving the cursor or changing focus.
+- **Width thresholds**: Code blocks narrower than 8 columns keep native fences; 8–15 columns draw a plain frame without a label; 16+ columns show `[Copy]` once completed. Long code lines wrap inside the frame. Top and bottom borders replace the fence lines, so the button never adds extra vertical lines. Thinking blocks keep native fences, and streaming code blocks stay unlabeled until streaming completes.
+- **Caching and exact source matching**: Each Markdown instance tracks block descriptors and occurrence-specific copy regions. Internal markers survive Pi's block cache and are stripped before display; occurrence matching restores source tabs that Pi normalizes for rendering, and identical repeated blocks still map to their own source occurrence. Policy changes (such as streaming completion) invalidate the cache so buttons appear immediately without a resize.
+- **User messages**: The label sits on the bubble's last row and copies the original message; code buttons copy raw code without fences.
 
-The user-message label occupies the bubble's last row and copies the original message. Code labels copy code without fences. Ordinary selection is passed to Pi; a qualifying left-button release on a recorded Copy press copies the text. Moving, removing, or changing a target cancels a held click, as do disabling or cleaning up the installation. Clipboard completion from a cleaned-up installation does not flash a notification.
+#### Input drafts and click safety
 
-Some integrations use Pi component internals: Copy buttons check required Markdown and fullscreen mouse methods before installing; per-message thinking labels and editor mounting also inspect component structure. Other extensions that patch the same renderers can affect compatibility. Cleanup restores methods still owned by open-tui and leaves later wrappers in place.
+A framed editor adds `[Copy]` for nonempty drafts inside its actual border-fill spans, preferring the bottom border and falling back to the top. The label needs 10 free border cells (12 columns total for a plain frame), including padding and side borders, and never overwrites footer, working-status, or scroll text. Editors lacking `getExpandedText()` stay framed without a draft Copy button. Draft snapshots and clipboard payloads use `getExpandedText()` so folded pastes copy in full—without trimming whitespace or including completions/ghost text.
+
+Normal text selection still goes to Pi. Only a qualifying left-button release on a recorded Copy press triggers a copy. Moving, removing, or changing the target—as well as editor replacement, draft/resize changes before release, disabling, or cleanup—cancels an in-progress click. The fullscreen release hook clears any temporary selection so a successful Copy gesture never moves the cursor or changes focus, and async clipboard completions from a cleaned-up instance never flash a notification.
+
+#### Component integration boundaries
+
+Some integrations rely on Pi component internals: Copy buttons verify required Markdown and fullscreen mouse methods before installing, and per-message thinking labels and editor mounting inspect component structure. Other extensions patching the same renderers may affect compatibility. On cleanup, `pi-open-tui` restores only the methods it still owns and leaves any later wrappers intact.
 
 ## 简体中文
 
-功能示例和日常操作见 [README](../README.zh-CN.md)，全部设置与默认值见[配置参考](./configuration.md#简体中文)。本文说明这些功能背后的指标口径、渲染规则和集成边界。
+功能示例和日常使用见 [README](../README.zh-CN.md)，完整配置项与默认值见[配置参考](./configuration.md#简体中文)。本文介绍这些特性背后的实现机制、指标口径、渲染细节与兼容边界。
 
 ### 生命周期与数据来源
 
-[index.ts](../extensions/open-tui/index.ts) 将 Pi 事件接入界面。会话开始时读取配置；在已启用的 TUI 环境中安装底栏、编辑器装饰和复制按钮，并在 `header` 也开启时安装顶栏。工具渲染器单独注册；恢复会话时，Pi 可能在 `session_start` 之前重建记录，因此会提前读取配置。
+[index.ts](../extensions/open-tui/index.ts) 负责把 Pi 的生命周期事件接入界面。在 `session_start` 阶段读取配置后，只要处于启用状态且运行在 TUI 环境，就会依次挂载底栏、输入框装饰、复制按钮以及顶栏（当 `header` 开启时）。工具渲染器单独注册；由于恢复历史会话时 Pi 可能在 `session_start` 之前重建记录，配置会在需要时提前加载。
 
-Agent 运行期间，工作计时器每 250 毫秒请求一次重绘。Git 和运行环境读取会记录发起时的会话代次，如果会话已切换或关闭，结果会被丢弃。关闭会话会停止计时器、停用底栏贡献并移除已安装的界面；紧凑工具的动画计时器会在执行结束或会话关闭时停止。代次保护见 [session-lifecycle.ts](../extensions/open-tui/session-lifecycle.ts)。
+Agent 运行期间，工作计时器每 250 毫秒请求一次重绘。Git 和运行环境读取都会记录发起时的会话代次，一旦会话切换或关闭，迟到的异步结果会被直接丢弃（见 [session-lifecycle.ts](../extensions/open-tui/session-lifecycle.ts)）。会话关闭时，扩展会停止所有计时器、停用外部底栏片段、卸载界面组件，并终止紧凑工具的运行动画。
 
-- [git.ts](../extensions/open-tui/git.ts) 解析 `git status --porcelain=v1 --branch`，按需读取提交、标签和 stash。每条 Git 命令的超时为两秒，状态读取失败时返回空 Git 状态。分支和状态显示都关闭时跳过刷新；`gitCommit` 仅为分离 HEAD 的分支显示追加标签。
-- [git-refresh.ts](../extensions/open-tui/git-refresh.ts) 串行读取 Git。工具结束后请求刷新，两次读取的启动时间至少间隔 500 毫秒；密集请求和读取期间的新请求会保留一次后续刷新。Agent 任务结束时提前处理待刷请求；会话开始、切换分支和修改设置时请求立即读取。切换或关闭会话、禁用界面时取消排队任务并使旧结果失效。工具事件不触发运行环境检测，也不轮询 Pi 空闲时发生的外部修改。
-- [runtime.ts](../extensions/open-tui/runtime.ts) 从按顺序排列的 50 多种运行环境定义中选择第一个匹配项，检查工作目录中的项目文件、目录、扩展名和环境变量。版本命令超时为 2.5 秒，结果按目录、运行环境及相关文件和环境变量的指纹缓存。版本不可用时仍显示环境标记。扩展和运行环境分段都开启时才检测；重新开启分段会刷新结果。
-- [state.ts](../extensions/open-tui/state.ts) 读取模型信息与会话用量。用量缓存绑定会话管理器和当前叶节点 ID，在消息结束、压缩、会话树变化和会话开始时失效。
+#### 核心数据模块
 
-Python 版本检测要求 `ctx.isProjectTrusted()` 返回 true。先检查工作目录下的 `.venv`，再检查 `VIRTUAL_ENV`。有 `pyvenv.cfg` 或解释器入口的环境会被选中（Windows 为 `Scripts/python.exe`，macOS/Linux 为 `bin/python` 或 `bin/python3`）。如果选中的环境缺少解释器文件，或无法从 `pyvenv.cfg` 读取 `version` 或 `version_info`，则只显示 Python 标记。解释器链接的目标丢失后，仍会选中该环境。每次刷新都会重新读取版本记录，不执行虚拟环境的解释器。当 `.venv` 不存在且 `VIRTUAL_ENV` 未设置或为空时，以 `os.tmpdir()` 为工作目录，使用继承的 PATH 执行 `python3 --version`；两者都计入回退结果的缓存指纹。底栏不会把 `.python-version` 声明当作已安装版本。
+- **Git 解析（[git.ts](../extensions/open-tui/git.ts)）**：解析 `git status --porcelain=v1 --branch`，并按需读取提交、标签和 stash 信息。单条 Git 命令超时为 2 秒，读取失败时返回空状态。若同时关闭 `gitBranch` 和 `gitStatus`，则完全跳过刷新；`gitCommit` 仅用于给分离 `HEAD` 追加标签。
+- **Git 刷新调度（[git-refresh.ts](../extensions/open-tui/git-refresh.ts)）**：串行调度 Git 命令，避免并发重叠。工具执行结束后会触发刷新，两次启动间隔至少 500 毫秒；高频连续请求会合并为一次尾随刷新。Agent 任务结束时会立即提前执行待刷任务；会话启动、分支切换和修改设置也会立即刷新。切换或关闭会话、禁用扩展时，排队任务会被取消且在途结果失效。工具事件不会重新触发运行环境检测，Pi 空闲时也不会轮询外部文件改动。
+- **运行环境检测（[runtime.ts](../extensions/open-tui/runtime.ts)）**：按顺序遍历 50 多种运行环境定义，根据工作目录中的特征文件、目录、扩展名和环境变量选中第一个匹配项。版本命令超时为 2.5 秒，结果按“目录 + 运行环境 + 相关文件与环境变量指纹”缓存。版本号获取失败时仍会显示环境图标。仅在扩展和 `footerSegments.runtime` 均开启时才检测；重新开启该分段时会立即刷新。
+- **会话状态（[state.ts](../extensions/open-tui/state.ts)）**：读取模型元数据和会话用量。用量缓存绑定会话管理器与当前叶节点 ID，在消息结束、压缩、会话树变化及会话启动时失效。
+
+#### Python 版本检测
+
+Python 版本检测要求 `ctx.isProjectTrusted()` 返回 `true`：
+
+1. **优先项目 `.venv`，其次 `VIRTUAL_ENV`**：只要目录内存在 `pyvenv.cfg` 或解释器入口（Windows 为 `Scripts/python.exe`，macOS/Linux 为 `bin/python` 或 `bin/python3`），就会选中该环境；即使解释器是悬空符号链接，仍会被选中。
+2. **直接读配置，不执行解释器**：每次刷新都会直接读取 `pyvenv.cfg` 中的 `version` 或 `version_info`，从不执行虚拟环境里的解释器。如果选中环境缺少解释器文件，或无法从 `pyvenv.cfg` 读出版本，则只显示 Python 图标。
+3. **系统回退**：只有 `.venv` 不存在且 `VIRTUAL_ENV` 未设置或为空时，才以 `os.tmpdir()` 为工作目录、使用继承的 `PATH` 执行 `python3 --version`（两者均计入缓存指纹）。底栏不会把 `.python-version` 声明当成实际安装版本。
 
 ### 编辑器与布局
 
-[editor.ts](../extensions/open-tui/editor.ts) 直接装饰同一个编辑器实例，保留输入回调、补全和灰字建议。它要求编辑器保留原生风格的边界，以及焦点、边框颜色、鼠标和内边距接口。初次渲染会检测边界；能力缺失、布局不符或检测抛错时，不加装饰。之后每次加框也会重新检查；边界消失时，该次渲染使用完整请求宽度且不偏移鼠标坐标，边界恢复后继续加框。
+#### 输入框加框与光标样式
 
-通过当前 `ctx.ui.setEditorComponent()` 接口注册的工厂可以在 open-tui 之前或之后执行。运行时替换在 Pi 挂载编辑器时装饰，也支持来自新快捷键上下文的替换；临时对话框保持原样。清理时恢复自己拥有的方法，保留最新的编辑器工厂和后注册的包装。该顺序保证不涵盖顶栏/底栏替换，也不涵盖通过旧 setter 绕过当前注册接口或直接替换接口方法的扩展。
+[editor.ts](../extensions/open-tui/editor.ts) 直接原地装饰同一个编辑器实例，完整保留输入回调、自动补全和灰字建议。被装饰的编辑器需要具备原生风格的边界以及焦点、边框颜色、鼠标和内边距接口。首次渲染时会探测边界——如果缺少必要能力、布局无法识别或探测抛错，就保持原样不加框；此后每次渲染也会复查边界，一旦边界临时消失，当次渲染会回退到全宽且不做鼠标坐标偏移，待边界恢复后再继续加框。
 
-块状模式保留编辑器现有光标行为；竖线和下划线模式开启终端硬件光标，并通过终端转义序列请求形状，因此需要终端支持。清理时恢复先前的硬件光标可见性。
+通过当前 `ctx.ui.setEditorComponent()` 注册的编辑器工厂无论在 `pi-open-tui` 之前还是之后加载，都能正常配合。运行时替换的编辑器（包括来自新快捷键上下文的替换）会在挂载时自动装饰，临时对话框则保持原样。卸载清理时仅恢复仍归属 `pi-open-tui` 的方法，保留最新的工厂和后注册的包装层。注意：该加载顺序保证不涵盖顶栏/底栏替换，也不适用于绕过当前注册 API（如缓存旧 setter 或直接改写接口方法）的扩展。
 
-[footer.ts](../extensions/open-tui/footer.ts) 与 [utils.ts](../extensions/open-tui/utils.ts) 按终端可见宽度排版。没有扩展嵌入片段时，第一行先尝试目录末级名称、上下文百分比、去除实时 TPS 的计时器等紧凑形式，再缩短或移除运行环境/上下文、Git、会话名、主机名/计时器，最后才是当前目录。第二行优先保留统计数据，再缩短模型标签。
+光标样式方面，**块（Block）** 沿用编辑器原生表现；**竖线（Bar）** 与 **下划线（Underline）** 会开启终端硬件光标并通过转义序列设置形状（需要终端支持），清理时恢复原有的硬件光标可见状态。
 
-内嵌模式将会话名和 Git 放在上边框左侧，右侧从当前目录开始，接主机名、运行环境、计时器和上下文；下边框左侧为模型，右侧为 Token/费用。需要兼容且已加框的编辑器，否则底栏独立显示。扩展状态行始终在边框外，可换行。已设置样式的状态保留 ANSI 颜色，无样式内容使用 muted 主题色，终端命令和换行会被过滤。
+#### 自适应底栏排版
 
-主信息行中的扩展片段使用[底栏接口文档](./footer-segments.md#placement-and-width)规定的共享宽度与优先级。隐藏内置字段不会移除其锚点；底栏被替换、扩展被关闭或会话结束时，贡献生命周期失效，提供内容的扩展必须在新生命周期重新发布。
+[footer.ts](../extensions/open-tui/footer.ts) 与 [utils.ts](../extensions/open-tui/utils.ts) 按终端可见宽度动态排版：
+
+- **常规双行底栏**：没有外部注入片段时，第一行先将各字段切为紧凑形态（仅显示目录名、只显示上下文百分比、隐藏实时 TPS），空间仍不足时依次缩短或移除运行环境/上下文、Git、会话名、主机名/计时器，最后才是当前目录；第二行优先保住 Token 和费用统计，再缩短模型标签。
+- **内嵌模式（`inlineFooter: true`）**：第一行移入上边框（左侧放会话名与 Git，右侧依次为目录、主机名、运行环境、计时器和上下文），第二行移入下边框（左侧模型，右侧 Token/费用）。若当前没有兼容的带框编辑器，则自动回退为独立底栏。
+- **扩展状态行**：始终显示在编辑器边框外，支持自动换行。带样式的状态保留 ANSI 颜色，无样式文本使用 muted 主题色；终端控制命令和换行符会被过滤。
+- **主底栏外部片段**：遵循[扩展底栏接口](./footer-segments.md#placement-and-width)中的共享宽度与优先级规则。隐藏内置字段不会移除对应锚点；底栏被替换、扩展关闭或会话结束都会使当前生命周期失效，提供方需在新生命周期重新发布。
 
 ### 用量与遥测
 
-底栏总计包含助手消息、工具结果报告的用量、缓存预热等独立用量记录、压缩和分支摘要。输入区分未缓存输入与缓存读取：`U = input + cacheWrite`，`R = cacheRead`，例如 `12k (U 2k + R 10k)`。费用对记录中的 `usage.cost.total` 求和。
+#### 底栏中的会话累计
 
-缓存命中率使用最近一条助手回复的 `cacheRead / (input + cacheRead + cacheWrite) × 100`，不表示累计命中率。没有报告过缓存用量，或最新回复缺少有效分母时不显示。
+底栏总量汇总了助手回复、工具结果上报的用量、缓存预热等独立用量条目、压缩以及分支摘要。输入 Token 拆分为未缓存输入（`U = input + cacheWrite`）与缓存读取（`R = cacheRead`），例如 `12k (U 2k + R 10k)`；费用则是所有 `usage.cost.total` 之和。
 
-[telemetry.ts](../extensions/open-tui/telemetry.ts) 将可测量的助手轮次合并，在 `agent_settled` 时生成一条通知：
+缓存命中率仅统计**最近一条助手回复**：`cacheRead / (input + cacheRead + cacheWrite) × 100`，而非会话累计均值。从未上报过缓存用量或最新回复缺少有效分母时，该项自动隐藏。
 
-| 字段 | 计算方式与限制 |
+#### 任务结束遥测通知
+
+[telemetry.ts](../extensions/open-tui/telemetry.ts) 在 `agent_settled` 时将所有可测量的助手轮次合并为一条汇总通知：
+
+| 指标 | 计算口径与边界 |
 | --- | --- |
-| TPS | 服务商报告的助手输出 Token 总量除以生成秒数总和，每轮从 `turn_start` 计到助手 `message_end`。包含 TTFT、推理、缓冲和停顿，不包含轮次之间的工具执行；无输出 Token 或有效生成时间时显示 `—` |
-| TTFT | 第一个被统计轮次开始，到首次非空正文、思考或工具参数增量的时间。如果只在结束时收到输出用量，则以消息结束时间作为可用的首次输出时间 |
-| 耗时 | 从 `agent_start` 到 `agent_settled` 的时间，包含工具执行 |
-| Token | 被统计轮次中的助手用量，输入区分未缓存（`input + cacheWrite`）和缓存读取 |
-| 停顿 | 输出开始后，非空流式更新之间至少一秒的间隔。连续满足条件的间隔归为一次停顿，直到出现更短间隔；停顿时长包含整个间隔，仅检测到时显示 |
-| `$ / M` | `sum(usage.cost.total) / (sum(usage.totalTokens) / 1,000,000)`，综合输入、输出和缓存报告价格的费率，不是会话总费用；缺少正数费用或 Token 总量时不显示 |
+| **TPS** | 服务商上报的助手输出 Token 总和除以总生成秒数（每轮从 `turn_start` 计至助手 `message_end`）。包含 TTFT、推理、服务商缓冲与停顿，不包含轮次间的工具执行时间；无输出 Token 或有效耗时时显示 `—` |
+| **TTFT** | 首个被统计轮次从 `turn_start` 到收到第一段非空正文、思考或工具参数增量的时间。如果全程无流式增量、仅在结尾收到最终用量，则以消息结束时间为准 |
+| **耗时** | 从 `agent_start` 到 `agent_settled` 的总耗时，包含工具执行 |
+| **Token** | 被统计轮次的助手用量，输入同样拆分为未缓存（`input + cacheWrite`）与缓存读取 |
+| **停顿** | 输出开始后，两次非空流式更新间隔 ≥ 1 秒记为停顿；连续满足条件的间隔合并为一次停顿，直到出现更短间隔，整个间隔时长计入停顿时间。仅在确实发生停顿时显示 |
+| **`$ / M`** | `sum(usage.cost.total) / (sum(usage.totalTokens) / 1,000,000)`，即本次运行综合输入、输出和缓存后的每百万 Token 有效费率（非会话总费用）。缺少正数费用或 Token 总量时不显示 |
 
-缺少完成的助手消息或可识别的输出时，该轮不会产生统计。输出包括非空的流式文本、思考或工具调用增量，也包括正数的最终输出用量。没有可统计轮次的运行不显示通知。服务商缓冲输出和用量字段缺失会限制可测结果。通知统计助手轮次，底栏还包含前述其他会话用量来源。
+若某轮缺少完成的助手消息或可观测输出（非空流式正文/思考/工具参数增量，或正数的最终输出用量），该轮不计入统计；整次运行没有可统计轮次时不发通知。受服务商输出缓冲或用量字段缺失影响，实测值可能受限；此外，该通知只覆盖助手轮次，而底栏总计包含前述全部会话用量来源。
 
-实时 TPS 根据最近两秒的流式正文、思考和工具调用参数估算，拉丁文本/代码按约四个字符一个 Token，中日韩字符按每字一个 Token。流式停顿时速度降向零，工具执行期间和消息之间以暗色保留上一数值，任务结束后重置。它使用独立的 `footerSegments.liveTps` 开关，数值可能与基于服务商用量的最终 TPS 不同。
+#### 实时 TPS 估算
+
+实时 TPS 基于最近 2 秒的流式正文、思考和工具参数增量进行本地估算（拉丁字符与代码按约 4 字符 ≈ 1 Token，中日韩字符按 1 字 ≈ 1 Token）。流式停顿时数值会回落趋零；工具执行期间及消息间隙以暗色保留上一速度，任务结束后清零。该项由 `footerSegments.liveTps` 独立控制，估算结果与最终基于服务商用量的 TPS 可能存在差异。
 
 ### 思考标签
 
-[peek.ts](../extensions/open-tui/peek.ts) 跟踪空闲、思考中和完成三种状态，提取最近的非空推理行、规范空白，并在显示前去除终端控制序列。标签按实际消息组件宽度生成，因此其他布局扩展缩窄消息区域时也会适配。
+[peek.ts](../extensions/open-tui/peek.ts) 维护 `idle`、`thinking`、`done` 三种状态，提取最新的非空推理行、规范空白并去除终端控制序列。渲染宽度取自实际消息组件而非整窗宽度，因此在搭配侧栏或分屏布局扩展时也能准确贴合。
 
-双行模式中，如果最新逻辑行很长，会占用两行；否则上一行和最新一行保持相同缩进。截断保留最新末尾，并考虑可见宽度和完整字素边界。正文开始或助手消息结束后，标签变为对勾。任务结束后稍作延迟恢复原生标签，并防止旧任务的清理误清新任务标签。可见性仍由 Pi 自身的 Hide thinking 控制。
+双行模式下，如果最新一条逻辑行过长，会直接占满两行；否则上一行与最新一行保持相同缩进。截断时保留最新尾部，并严格尊重显示宽度与完整字素边界。正文开始输出或助手消息完成后，旋转指示会定格为对勾；任务彻底结束后延迟片刻恢复 Pi 原生标签，并带保护逻辑防止旧任务清理误伤新任务。显示与否始终跟随 Pi 自身的 Hide thinking 开关。
 
 ### 工具渲染
 
-[tool-view.ts](../extensions/open-tui/tool-view.ts) 注册渲染包装，不修改执行、参数、结果或模型可见内容。仅在 Pi 将工具来源标记为 `builtin` 时使用内置摘要。同名替换工具默认保留原生渲染；只有紧凑模式和 `toolView.extensionTools` 同时开启时才使用扩展处理。`toolView.exclude` 优先于这两类规则。
+[tool-view.ts](../extensions/open-tui/tool-view.ts) 只在展示层做渲染包装，不触碰工具执行、参数、结果或模型可见内容。仅当 Pi 将工具来源标记为 `builtin` 时才会套用内置摘要；同名替换工具默认维持原生卡片，只有在紧凑模式和 `toolView.extensionTools` 同时开启时才按扩展工具处理。`toolView.exclude` 优先级高于以上规则。
 
-成功行使用暗色文字和绿色圆点，等待圆点变暗，运行圆点每秒在强调色与暗色间切换，错误保留红色圆点和摘要。Shell 运行中显示最新三条非空输出行，失败时保留结束状态与最后一行输出。已知的工具截断通知会归纳为提示，不会把任意方括号正文或错误信息一并删除。
-
-完成的行复用渲染结果，直到宽度、主题、图标变化或缓存失效。各次调用独立显示。展开使用 Pi 解析出的渲染器，仅在扩展缺少渲染器时补上通用参数/输出组件。折叠时内联图片仍可见，因为 Pi 将其绘制在行下方。
+- **状态圆点**：等待中为暗色圆点；运行中每秒在强调色与暗色间交替；成功为绿色圆点配暗色文字；失败保留红色圆点与错误摘要。
+- **Shell 输出**：运行中实时展示最新 3 行非空输出，失败时保留退出状态与末行输出。已知的工具截断提示会被精炼展示，同时不会误删普通方括号正文或报错信息。
+- **缓存与展开**：已完成行会缓存渲染结果，仅在宽度、主题、图标变化或缓存失效时重绘，各次调用互不干扰。展开时调用 Pi 解析出的原生渲染器（仅当扩展未提供渲染器时回退到通用参数/输出组件）。内联图片由 Pi 绘制在工具行下方，因此折叠状态下依然可见。
 
 #### 编辑与写入预览
 
-[tool-preview.ts](../extensions/open-tui/tool-preview.ts) 解析 Pi 的真实编辑 diff，格式无效时不猜测预览。旧代码和新代码分别做语法高亮，删除/新增行使用红/绿背景。相邻的删除/新增行组会配对，共享内容足够时进一步高亮变更词。
+[tool-preview.ts](../extensions/open-tui/tool-preview.ts) 直接解析 Pi 生成的真实编辑 diff（格式异常时放弃预览而非猜测）。旧代码与新代码分别做语法高亮，删除/新增行分别配红/绿背景；相邻的删增行组若内容足够相似，会配对做更醒目的行内词级差异高亮。
 
-词差异匹配的编辑距离上限为 256。长度不超过 512 个字符的行不使用时钟超时，因此调度延迟不会让词高亮消失；更长且不超过 4,096 个字符的行使用五毫秒超时，更大或无法匹配的行保留整行高亮。语法高亮另有输入长度上限。
+为保证交互流畅，词级匹配将编辑距离限制在 256 以内：长度不超过 512 字符的行不设墙钟超时（避免系统调度抖动导致词高亮偶发丢失）；513 至 4,096 字符的行设 5 毫秒超时；更长或未匹配的行退回整行高亮。语法高亮本身也设有独立的输入长度上限。
 
-写入预览基于提交内容，在普通背景上显示行号；新建与覆盖相同，不生成旧文件 diff。仅完成且成功的编辑/写入会产生预览。正文最多 16 行，包含上下文和省略行，之后显示隐藏行数与 `Ctrl+O` 提示。紧凑预览用 `…` 截断长行，展开后保留 Pi 原生行为。
+写入预览直接展示提交的内容，在普通背景上附带行号，新建与覆写样式一致，不伪造旧文件 diff。预览仅出现在已成功完成的 `edit` / `write` 上，正文最多 16 行（含上下文与省略行），超出部分给出隐藏行数和 `Ctrl+O` 提示。折叠时过长行以 `…` 截断，展开后恢复 Pi 原生视图。
 
-内置 `codemode` 的调用摘要跳过可选的脚本选项头。紧凑结果最多显示最近三条子调用的状态、关键参数和耗时，更早的调用显示数量与展开提示。摘要显示脚本状态、子调用总数、运行/失败/取消数量、耗时、图片数量，并在存在 `details.fullOutputPath` 时标记输出截断。随后显示一行输出，跳过 Pi 的脚本状态头及文本、控制台分隔标记；失败时改为显示最后一个 `Script error:` 后的原因。展开后使用 Pi 原生的脚本、子调用、输出和费用渲染。codemode 原生渲染在展开时才启动，避免折叠状态下的代码高亮和计时器开销。
+内置 **`codemode`** 的调用摘要会自动跳过可选的脚本选项头。紧凑结果最多列出最近 3 条子调用（状态、关键参数与耗时），更早的调用收拢为数量与展开提示；下方展示脚本状态、总调用数、运行/失败/取消计数、耗时、图片数，并在存在 `details.fullOutputPath` 时标注输出截断，随后附一行输出（跳过 Pi 的脚本状态头与正文/控制台分隔标记）或在失败时显示最后一个 `Script error:` 原因。`codemode` 原生渲染会在展开时才延迟初始化，避免折叠状态下产生多余的高亮与计时器开销。
 
-内置 `tool_search` 根据 `details.loaded` 显示加载数量与最多三个工具名，无匹配与更多工具均有对应提示。元数据无效时使用通用摘要。由于该工具没有专用原生渲染器，展开时使用 Pi 的通用布局显示完整结果。
+内置 **`tool_search`** 读取 `details.loaded` 展示已加载数量和最多 3 个工具名，对无匹配和更多工具均给出明确提示（元数据异常时退回通用摘要）。由于该工具没有专用原生渲染器，展开时使用 Pi 通用布局显示完整结果。
 
 #### 扩展与 FFF 摘要
 
-开启 `toolView.extensionTools` 后，未知工具使用通用摘要：非空文本行数、图片数、耗时和首行文本，不显示编辑/写入预览。截断要求明确的 `details.truncation.truncated: true`；有效总行数可以替代显示行数，不解释内置工具专用的上限字段。首次结果到达前，运行行也会显示耗时。
+开启 `toolView.extensionTools` 后，未知扩展工具统一使用通用摘要：非空文本行数、图片数、耗时与首行文本，不附带编辑/写入预览。截断标记要求明确提供 `details.truncation.truncated: true`；有效总行数可替换显示行数，但不会去猜测内置工具专用的限制字段。即使尚未收到首条部分结果，运行行也会显示已用时间。
 
-扩展原生渲染器在展开时开始运行；再次折叠后跳过隐藏进度更新，但完成和错误仍会传给已初始化的渲染器，以便停止自身计时器。依赖原生进度行为的工具可列入 `toolView.exclude`。
+扩展原生渲染器在首次展开时才初始化；再次折叠后会跳过隐藏期间的进度更新，但完成与错误事件仍会转发给已初始化的渲染器，确保其内部计时器能够正常停止。依赖原生实时进度展示的工具可写入 `toolView.exclude`。
 
-识别到的 `@ff-labs/pi-fff` 安装使用搜索摘要：`ffgrep` 和 `fff-multi-grep` 显示当前页匹配数，`fffind` 显示总匹配文件数，也适用于 FFF 的 `grep`/`find`/`multi_grep` 替换名称。摘要保留分页、模糊搜索、正则转字面搜索和弱匹配限制提示；索引文件总数不会当作命中数。
-
-识别依据是 Pi 的 npm 来源元数据、已安装 npm 包的入口路径，或官方 `dmtrKovalenko/fff` GitHub 来源及其 `packages/pi-fff/src/index.ts` 入口。来源或结果元数据无法识别时使用通用摘要；展开保留 FFF 原生输出及其已有行长度限制。
+对已识别的 `@ff-labs/pi-fff` 扩展，会启用专门的搜索摘要：`ffgrep` 和 `fff-multi-grep` 显示当前页命中数，`fffind` 显示总匹配文件数（同样覆盖 FFF 的 `grep` / `find` / `multi_grep` 覆盖名），并完整保留分页、模糊搜索、正则转字面搜索及弱匹配上限提示，不会把已索引文件数误报为命中数。识别依据包括 Pi 的 npm 来源元数据、已安装 npm 包入口路径，或官方 `dmtrKovalenko/fff` GitHub 仓库及其 `packages/pi-fff/src/index.ts` 入口；未识别的来源或元数据退回通用摘要。展开后保留 FFF 原生输出与行长限制。
 
 ### 复制按钮行为
 
-[copy-buttons.ts](../extensions/open-tui/copy-buttons.ts) 在全屏模式中装饰 Markdown 代码块和用户消息。代码块渲染宽度不足 8 列时保留原生围栏，8 至 15 列显示无标签边框，从 16 列起完成的代码块可显示 `[Copy]`。长行在边框内换行，上下边框替代围栏行，标签不额外占一行。思考块保留原生围栏，流式代码块只有边框。
+[copy-buttons.ts](../extensions/open-tui/copy-buttons.ts) 在全屏模式下为 Markdown 代码块、用户消息和带框输入框草稿提供可点击的 `[Copy]` 按钮。
 
-每个 Markdown 实例分别跟踪代码块描述和对应的复制区域。标记数据随 Pi 代码块缓存保留，在最终显示前移除；通过具体出现位置匹配源代码，恢复 Pi 渲染时规范化的制表符。流式结束等显示规则变化会使 Markdown 缓存失效，无需调整窗口大小即可显示标签。完全相同的重复代码块仍对应各自的源位置。
+#### 代码块与用户消息
 
-已加框的编辑器会为非空草稿添加标签，按实际生成的边框填充区域定位，优先下边框，不够时尝试上边框。标签连同留白和两侧边框需要十列空余空间（纯边框总宽至少十二列），不会覆盖或挤占底栏、工作状态和滚动提示。缺少 `getExpandedText()` 的编辑器保留边框，但不显示草稿复制按钮。草稿快照与剪贴板内容均使用 `getExpandedText()`，完整复制折叠粘贴的原文，不裁剪首尾空白，也不包含补全或灰字建议。目标变化、编辑器替换、清理，以及释放前的草稿或终端尺寸变化，都会使未完成点击失效。沿用全屏释放钩子清除临时选区，成功复制不会移动光标或改变焦点。
+- **宽度阈值**：代码块宽度不足 8 列时保持原生围栏；8～15 列绘制无标签圆角边框；达到 16 列且输出完成后显示 `[Copy]`。超长代码行在边框内自动换行，上下边框直接替代围栏行，不额外增加高度。思考块始终保留原生围栏，流式代码块则在输出完成后才显示标签。
+- **缓存与精准匹配**：每个 Markdown 实例独立维护代码块描述与按出现次序定位的复制区域。内部标记会随 Pi 的块缓存留存并在最终渲染前剥离；按次序匹配源码可准确还原 Pi 渲染时规范化的制表符，即便出现完全相同的代码块也能各自对应原始片段。当流式结束等状态变化时，缓存会自动失效，无需调整窗口大小即可立刻显示按钮。
+- **用户消息**：标签位于消息气泡末行，复制用户原文；代码块按钮则复制不含围栏标记的纯代码。
 
-用户消息标签位于气泡末行，复制消息原文；代码标签复制不含围栏的代码。普通选择交给 Pi 处理，只有从已记录复制区域按下并满足条件的鼠标左键释放才执行复制。目标移动、消失或变化会取消尚未完成的点击，关闭按钮或清理安装也会取消。已清理安装的异步剪贴板操作结束后不再弹出提示。
+#### 输入草稿与点击保护
 
-部分集成依赖 Pi 组件内部结构：复制按钮安装前会检查所需 Markdown 和全屏鼠标方法，逐消息思考标签和编辑器挂载也会检查组件结构。其他扩展修改相同渲染器时可能影响兼容性。清理仅恢复仍由 open-tui 拥有的方法，保留后来添加的包装。
+带框输入框在存在非空草稿时，会沿实际边框填充区放置 `[Copy]`（优先下边框，空间不足时尝试上边框）。标签含留白与两侧边框共需 10 列空余空间（纯边框总宽至少 12 列），绝不覆盖或挤压底栏、工作状态与滚动提示。未实现 `getExpandedText()` 的编辑器仍保留边框，但不显示草稿复制按钮。草稿快照和剪贴板内容均取自 `getExpandedText()`，因此折叠粘贴的内容会被完整复制，既不裁剪首尾空白，也不会混入补全或灰字建议。
+
+普通拖选依然交由 Pi 原生处理，只有在已记录的复制区域按下并满足条件的鼠标左键释放才会触发复制。若松开前目标移动、消失、内容变动，或发生编辑器替换、终端尺寸变化、关闭功能或卸载清理，未完成的点击都会立即取消。沿用全屏释放钩子清除临时选区后，成功复制不会移动光标或抢占焦点；已卸载实例残留的异步剪贴板回调也不会再弹出通知。
+
+#### 组件集成边界
+
+部分功能依赖 Pi 的内部组件结构：复制按钮安装前会检测所需的 Markdown 和全屏鼠标方法，逐消息思考标签与编辑器挂载也会检查组件结构。如果其他扩展同时修改了相同渲染器，可能会影响兼容性。卸载清理时，`pi-open-tui` 只恢复仍由自身持有的方法，保留后续叠加的其他包装层。

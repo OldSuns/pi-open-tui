@@ -4,15 +4,20 @@
 
 ## English
 
-For installation and feature examples, see the [README](../README.md). This reference covers all settings accepted by `open-tui.json`. The sources are [config.ts](../extensions/open-tui/config.ts), [settings-command.ts](../extensions/open-tui/settings-command.ts), and [icons.ts](../extensions/open-tui/icons.ts).
+For installation and feature previews, see the [README](../README.md). This guide documents every option supported by `open-tui.json`, matching [config.ts](../extensions/open-tui/config.ts), [settings-command.ts](../extensions/open-tui/settings-command.ts), and [icons.ts](../extensions/open-tui/icons.ts).
 
 ### Storage and loading
 
-The file is stored in Pi's agent directory: `~/.pi/agent/open-tui.json` by default, or `<PI_CODING_AGENT_DIR>/open-tui.json` when that environment variable is set. The extension creates the file with defaults if it is missing and the directory is writable.
+Settings live in Pi's agent directory: `~/.pi/agent/open-tui.json` by default, or `<PI_CODING_AGENT_DIR>/open-tui.json` when `PI_CODING_AGENT_DIR` is set. If the file doesn't exist yet and the directory is writable, `pi-open-tui` creates it with the default configuration.
 
-You only need to specify values you want to change; missing fields inherit [the defaults](#default-json). Flags must be JSON booleans, not strings such as `"false"`. Invalid known values fall back to their defaults, and unreadable or malformed JSON falls back to the default configuration with a warning. Direct file edits are loaded on `/reload` or a new session. If saving from `/open-tui` fails, the new values still apply to the current session and a warning asks you to check directory permissions and free space.
+- **Partial overrides**: You only need to include the keys you want to change; omitted fields inherit [the defaults](#default-json).
+- **Validation**: Flags must be JSON booleans (`true` / `false`), not strings like `"false"`. Invalid values for known keys fall back to their defaults. If the file is unreadable or contains invalid JSON, `pi-open-tui` falls back to defaults and shows a warning.
+- **Applying edits**: Manual edits to `open-tui.json` take effect after `/reload` or in a new session.
+- **Write errors**: If saving from `/open-tui` fails, your changes still apply to the current session, and a warning prompts you to check directory permissions and disk space.
 
 ### Settings dialog
+
+Run `/open-tui` to configure the extension interactively. Options are grouped into four tabs:
 
 | Tab | Sections |
 | --- | --- |
@@ -21,190 +26,233 @@ You only need to specify values you want to change; missing fields inherit [the 
 | Footer | Location, Git, Runtime, Usage, Other |
 | Telemetry | Enabled (standalone master switch), Measurements |
 
-Tab/Shift+Tab or ←/→ switches tabs; ↑/↓ or Page Up/Page Down moves between settings; Enter/Space changes a value; Esc/q closes the dialog. Dim section headings occupy rows but cannot be selected or changed. The scroll position counts both headings and settings.
+**Navigation**: `Tab` / `Shift+Tab` or `←` / `→` switches tabs; `↑` / `↓` or `Page Up` / `Page Down` moves between options; `Enter` / `Space` toggles or cycles a value; `Esc` / `q` closes the dialog. Dim section headings take up rows for readability (and count toward scroll position) but aren't selectable.
 
-**Compact extension tools** appears only while **Tool view** is Compact. Switching to Native hides it while retaining its value. Installing or removing the UI through the **Enabled** switch is deferred until the dialog closes. Existing configuration files need no migration.
+A few behaviors worth noting:
+
+- **Compact extension tools** only appears when **Tool view** is set to **Compact**. Switching back to **Native** hides the row without resetting its saved value.
+- Toggling the master **Enabled** switch installs or removes the UI once you close the dialog.
+- Existing config files are forward-compatible and need no manual migration.
 
 ### General options
 
 | Key | Default | Values and behavior |
 | --- | --- | --- |
-| `enabled` | `true` | Master switch for open-tui |
-| `header` | `true` | Replaces the header; disable to leave that slot to Pi or another extension |
-| `inlineFooter` | `false` | Moves the two main footer rows into a compatible editor's borders; extension status rows remain separate |
-| `copyButtons` | `true` | Copy labels for code blocks, user messages, and nonempty input drafts in fullscreen mode |
-| `settingsLanguage` | `"en"` | `"en"` or `"zh"`; changes the settings interface language |
-| `cursorStyle` | `"block"` | `"block"`, `"bar"`, or `"underline"`; the latter two need terminal cursor-shape support |
-| `icons.mode` | `"auto"` | `"auto"`, `"nerd"`, `"unicode"`, or `"ascii"`; see [Icons](#icons) |
-| `thinkingPeek.lines` | `1` | `0` (off), `1`, or `2`; visible while Pi's Hide thinking setting is on and reasoning is streamed |
-| `toolView.mode` | `"native"` | `"native"` or `"compact"`; selected when Pi creates each tool row |
-| `toolView.extensionTools` | `false` | In compact mode, includes extension, MCP, and replacement tools |
-| `toolView.exclude` | `[]` | Exact tool names that keep native rendering, including built-ins; edited in the JSON file only |
+| `enabled` | `true` | Master switch for `pi-open-tui` |
+| `header` | `true` | Replaces the top header; set to `false` to leave that slot to Pi or another extension |
+| `inlineFooter` | `false` | Moves the two main footer rows into a compatible editor's borders (extension status rows stay separate) |
+| `copyButtons` | `true` | Shows `[Copy]` buttons on code blocks, user messages, and nonempty input drafts in fullscreen mode |
+| `settingsLanguage` | `"en"` | `"en"` or `"zh"` — controls the `/open-tui` dialog language |
+| `cursorStyle` | `"block"` | `"block"`, `"bar"`, or `"underline"` (`"bar"` and `"underline"` require terminal cursor-shape support) |
+| `icons.mode` | `"auto"` | `"auto"`, `"nerd"`, `"unicode"`, or `"ascii"` — see [Icons](#icons) |
+| `thinkingPeek.lines` | `1` | `0` (off), `1`, or `2` — live reasoning preview while Pi's Hide thinking is enabled |
+| `toolView.mode` | `"native"` | `"native"` or `"compact"` — applied when Pi creates each tool row |
+| `toolView.extensionTools` | `false` | Extends compact mode to extension, MCP, and built-in replacement tools |
+| `toolView.exclude` | `[]` | Exact tool names (including built-ins) that always keep native rendering *(JSON-only)* |
 
-For example, `"toolView": { "mode": "compact", "extensionTools": true, "exclude": ["edit", "subagent_wait"] }` enables compact rendering while preserving those two tools' native cards. Use `/reload` or a new session to rebuild existing rows with the new tool-view settings.
+For example, the snippet below enables compact mode for all tools except `edit` and `subagent_wait`:
+
+```json
+{
+  "toolView": {
+    "mode": "compact",
+    "extensionTools": true,
+    "exclude": ["edit", "subagent_wait"]
+  }
+}
+```
+
+Run `/reload` or start a new session to rebuild existing transcript rows with updated tool-view settings.
 
 ### Footer options
 
-The top-level `footerCwdFormat` setting in `open-tui.json` is edited in JSON only; it has no settings-dialog row. It accepts `"auto"` (default, full home-relative path when space allows, then directory name), `"basename"` (directory name at every width), or `"full"` (absolute path without `~`, shortening path components when needed). All three modes can shorten further in narrow rows.
+#### Path and branch formatting
 
-Git branches display in full when space allows. Under pressure they first shorten to 20 display columns while retaining status counts, then shrink further as needed. Within the Git segment, status counts take precedence over the branch name. Detached HEAD keeps its short hash and sheds an optional tag first. These rules apply to both footer layouts without an extra setting.
+- **`footerCwdFormat`** *(JSON-only top-level key)*: Controls how the working directory is rendered. Accepts `"auto"` (default — full `~`-relative path when space permits, compacting to the directory name when narrow), `"basename"` (always the directory name), or `"full"` (absolute path without `~`, shortening path segments as needed). All three modes can truncate further in very narrow terminals.
+- **Git branches**: Shown in full when space permits. As the row fills up, branch names shorten to 20 display columns first (keeping status counts intact), then shrink further if needed. Within the Git segment, status counts take priority over the branch name. Detached `HEAD` preserves its short commit hash and drops any optional tag first. These rules apply automatically to both regular and inline footers.
 
-All keys below are booleans inside `footerSegments`.
+#### Footer segments (`footerSegments`)
 
-| Key | Default | Content or effect |
+All keys below are booleans inside `footerSegments`:
+
+| Key | Default | What it controls |
 | --- | --- | --- |
-| `cwd` | `true` | Current working directory, shortened when needed |
-| `hostname` | `false` | Short host name (before the first dot) with a server icon |
-| `sessionName` | `false` | Session name, when one is set |
-| `gitBranch` | `true` | Branch name, or `HEAD` and a short commit hash in detached HEAD state |
-| `gitStatus` | `true` | Conflicted, deleted, modified, renamed, staged, untracked, stashed, and ahead/behind counts |
-| `gitCommit` | `false` | Tag pointing at the detached HEAD commit; only used when `gitBranch` is on |
-| `runtime` | `true` | Detected project runtime and its version when available |
-| `context` | `true` | Context bar, percentage, and token usage |
-| `contextBar` | `true` | Progress bar and its icon; `false` keeps only the percentage and token usage |
-| `tokens` | `true` | Cumulative input/output tokens and the latest assistant cache-hit percentage |
+| `cwd` | `true` | Working directory (compacted automatically when narrow) |
+| `hostname` | `false` | Short hostname (before the first dot) with a server icon |
+| `sessionName` | `false` | Current session name, when set |
+| `gitBranch` | `true` | Branch name, or `HEAD` plus short commit hash when detached |
+| `gitStatus` | `true` | Conflicted, deleted, modified, renamed, staged, untracked, stash, and ahead/behind counts |
+| `gitCommit` | `false` | Tag pointing at the detached `HEAD` commit (requires `gitBranch: true`) |
+| `runtime` | `true` | Detected project runtime and version, when available |
+| `context` | `true` | Context progress bar, percentage, and token count |
+| `contextBar` | `true` | Visual bar and icon inside the context segment (`false` keeps percentage and tokens only) |
+| `tokens` | `true` | Cumulative input/output tokens and latest assistant cache-hit percentage |
 | `cost` | `true` | Cumulative session cost reported by Pi |
-| `liveTps` | `true` | Estimated streaming speed beside the working timer |
+| `liveTps` | `true` | Live streaming speed estimate beside the working timer |
 | `extensionStatuses` | `true` | Separate `ctx.ui.setStatus()` rows, including MCP status |
-| `extensionSegments` | `true` | Contributions embedded in the main rows through the [footer event API](./footer-segments.md) |
-| `capitalizeProviderName` | `true` | Capitalizes the provider's first character; disable to retain original casing |
-| `nerdIconSpacing` | `false` | Adds one blank cell after Nerd Font icons, including runtime icons |
+| `extensionSegments` | `true` | Segments injected into the main rows via the [footer event API](./footer-segments.md) |
+| `capitalizeProviderName` | `true` | Capitalizes the first letter of the provider name (`false` preserves original casing) |
+| `nerdIconSpacing` | `false` | Adds one extra space cell after Nerd Font icons, including runtime icons |
 
-The provider/model and working/done timer do not have separate visibility switches; `liveTps` controls only the speed estimate. `extensionSegments` controls visibility, so hidden contributions still receive updates and their lifecycle stays available. It is independent of `extensionStatuses`.
+The provider/model label and working/done timer are always shown (`liveTps` only toggles the speed estimate beside the timer). Disabling `extensionSegments` hides contributed segments without tearing down their lifecycle—updates are still received in the background, independently of `extensionStatuses`.
 
 ### Telemetry options
 
-All keys below are booleans inside `telemetry` and default to `true`.
+All keys below are booleans inside `telemetry` and default to `true`:
 
-| Key | Effect |
+| Key | What it controls |
 | --- | --- |
-| `enabled` | Master switch for the end-of-run notification |
+| `enabled` | Master switch for the end-of-run telemetry summary |
 | `tps` | Provider-based output tokens per second |
-| `ttft` | Time to first output |
-| `duration` | Full agent-run duration |
-| `tokens` | Assistant input/output counts for measured turns |
-| `stalls` | Stream pauses, shown only when detected |
-| `cost` | Effective dollar rate per million reported tokens |
+| `ttft` | Time to first output token |
+| `duration` | Total agent run duration |
+| `tokens` | Assistant input/output token counts across measured turns |
+| `stalls` | Stream stalls (only displayed when a stall actually occurred) |
+| `cost` | Effective rate per million reported tokens |
 
-The footer's live-speed estimate has its own `footerSegments.liveTps` switch. See [usage and telemetry](./implementation.md#usage-and-telemetry) for measurement definitions and limitations.
+Live streaming speed in the footer is controlled separately by `footerSegments.liveTps`. See [usage and telemetry](./implementation.md#usage-and-telemetry) for exact formulas and caveats.
 
 ### Icons
 
-| `icons.mode` | Selection |
+| `icons.mode` | Behavior |
 | --- | --- |
-| `auto` | ASCII when stdout is not a TTY, `TERM=dumb`, or the first configured locale (`LC_ALL`, `LC_CTYPE`, `LANG`) is not UTF-8. Otherwise Unicode when `SSH_TTY` or `SSH_CONNECTION` is set, and Nerd Font locally. An unset locale passes the UTF-8 check |
-| `nerd` | Always use Nerd Font glyphs |
-| `unicode` | Portable Unicode symbols; emoji use the terminal's own fallback font |
-| `ascii` | Plain-text symbols |
+| `auto` | Uses ASCII when stdout isn't a TTY, `TERM=dumb`, or the first set locale (`LC_ALL`, `LC_CTYPE`, `LANG`) isn't UTF-8 (an unset locale passes the UTF-8 check). Otherwise uses Unicode over SSH (`SSH_TTY` or `SSH_CONNECTION`) and Nerd Font locally |
+| `nerd` | Always uses Nerd Font glyphs |
+| `unicode` | Portable Unicode symbols (emoji rely on your terminal's fallback font) |
+| `ascii` | Plain ASCII symbols |
 
-Auto detection does not inspect installed fonts. Configure a Nerd Font in the terminal profile or choose `unicode`/`ascii` if symbols are missing. If the SSH client terminal has a Nerd Font, select `nerd` explicitly.
+Because `auto` only checks the terminal environment and never inspects installed fonts, select a Nerd Font in your terminal profile if icons render as boxes—or switch to `unicode` / `ascii`. When connecting over SSH from a terminal that has a Nerd Font installed, set `icons.mode` to `"nerd"` explicitly.
 
-For wide Nerd glyphs that consume the gap before a label, enable **Footer → Other → Extra space after Nerd icons** (`footerSegments.nerdIconSpacing`). This affects regular and inline footers; Unicode/ASCII icons and compact Git flags are unchanged. In Kitty, `narrow_symbols U+E000-U+F8FF 1` in `kitty.conf` is an alternative.
+If wide Nerd Font glyphs overlap the text immediately after them, enable **Footer → Other → Extra space after Nerd icons** (`footerSegments.nerdIconSpacing`). This applies to both regular and inline footers while leaving Unicode/ASCII icons and compact Git status flags untouched. Kitty users can alternatively add `narrow_symbols U+E000-U+F8FF 1` to `kitty.conf`.
 
 ## 简体中文
 
-安装和功能示例见 [README](../README.zh-CN.md)。本参考列出 `open-tui.json` 接受的全部设置，依据为 [config.ts](../extensions/open-tui/config.ts)、[settings-command.ts](../extensions/open-tui/settings-command.ts) 和 [icons.ts](../extensions/open-tui/icons.ts)。
+安装方式和功能概览见 [README](../README.zh-CN.md)。本文档列出 `open-tui.json` 支持的全部配置项，对应源码见 [config.ts](../extensions/open-tui/config.ts)、[settings-command.ts](../extensions/open-tui/settings-command.ts) 和 [icons.ts](../extensions/open-tui/icons.ts)。
 
 ### 存储与加载
 
-配置位于 Pi 的 agent 目录，默认路径为 `~/.pi/agent/open-tui.json`；设置 `PI_CODING_AGENT_DIR` 后则使用 `<PI_CODING_AGENT_DIR>/open-tui.json`。文件不存在且目录可写时，扩展会创建默认配置。
+配置文件位于 Pi 的 agent 目录下：默认为 `~/.pi/agent/open-tui.json`；如果设置了环境变量 `PI_CODING_AGENT_DIR`，则读取 `<PI_CODING_AGENT_DIR>/open-tui.json`。文件不存在且目录可写时，扩展会自动按默认配置生成。
 
-只需填写要修改的值，缺失字段会补入[默认值](#default-json)。布尔开关应使用 JSON 布尔值，不能写成 `"false"` 这样的字符串。已知字段的无效值会回退到默认值；无法读取或解析 JSON 时，会提示警告并使用默认配置。直接编辑文件后，执行 `/reload` 或新开会话加载。如果从 `/open-tui` 保存失败，新值仍在当前会话生效，并提示检查目录权限和可用空间。
+- **按需覆盖**：只需填写想修改的字段，其余未写字段自动沿用[默认值](#default-json)。
+- **字段校验**：布尔项必须写 JSON 布尔值（`true` / `false`），不能写成 `"false"` 这样的字符串。已知字段的非法值会回退为默认值；若文件无法读取或 JSON 格式有误，扩展会弹出警告并回退到默认配置。
+- **生效时机**：手动编辑 `open-tui.json` 后，执行 `/reload` 或新开会话即可生效。
+- **写入失败**：在 `/open-tui` 中修改配置时如果写入磁盘失败，新设置仍会在当前会话生效，同时界面会提示检查目录权限和磁盘空间。
 
 ### 设置窗口
 
-| 页面 | 分组 |
+运行 `/open-tui` 即可打开交互式设置面板，包含四个分页：
+
+| 分页 | 分组 |
 | --- | --- |
 | 常规 | 扩展、界面、消息与工具、底栏 |
 | 外观 | 图标、输入框 |
 | 底栏 | 位置、Git、运行环境、用量、其他 |
 | 遥测 | 启用（独立总开关）、测量指标 |
 
-Tab/Shift+Tab 或 ←/→ 切页，↑/↓ 或 Page Up/Page Down 移动，Enter/Space 修改值，Esc/q 关闭。暗色分组标题占一行，但不能选中或修改；滚动位置同时统计标题行和设置行。
+**快捷键**：`Tab` / `Shift+Tab` 或 `←` / `→` 切换分页；`↑` / `↓` 或 `Page Up` / `Page Down` 移动选项；`Enter` / `Space` 切换值；`Esc` / `q` 关闭窗口。暗色分组标题用于分隔视觉层级（会计入滚动位置），不可选中或修改。
 
-**紧凑显示扩展工具**仅在**工具视图**为紧凑时显示；切回原生后隐藏，但保留开关值。通过**启用**开关安装或移除界面会延迟到窗口关闭后执行。现有配置文件无需迁移。
+几点交互说明：
+
+- **紧凑显示扩展工具**仅在**工具视图**设为**紧凑**时显示；切回**原生**后会隐藏，但不会丢弃原有开关状态。
+- 切换总开关**启用**后，界面的挂载或卸载会延迟到关闭设置窗口时执行。
+- 旧版配置文件可直接沿用，无需手动迁移。
 
 ### 常规选项
 
-| 键 | 默认值 | 可选值与行为 |
+| 配置键 | 默认值 | 可选值与说明 |
 | --- | --- | --- |
-| `enabled` | `true` | open-tui 总开关 |
-| `header` | `true` | 替换顶栏；关闭后把位置留给 Pi 或其他扩展 |
-| `inlineFooter` | `false` | 将两条主底栏行移入兼容编辑器的边框，扩展状态行保持独立 |
-| `copyButtons` | `true` | 全屏模式中代码块、用户消息和非空输入草稿的复制标签 |
-| `settingsLanguage` | `"en"` | `"en"` 或 `"zh"`，控制设置界面的语言 |
-| `cursorStyle` | `"block"` | `"block"`、`"bar"` 或 `"underline"`，后两种需要终端支持光标形状控制 |
-| `icons.mode` | `"auto"` | `"auto"`、`"nerd"`、`"unicode"` 或 `"ascii"`，见[图标](#图标) |
-| `thinkingPeek.lines` | `1` | `0`（关闭）、`1` 或 `2`；Pi 开启 Hide thinking 且模型输出推理时可见 |
-| `toolView.mode` | `"native"` | `"native"` 或 `"compact"`，每条工具行创建时确定 |
-| `toolView.extensionTools` | `false` | 紧凑模式下包含扩展、MCP 和替换内置工具的扩展 |
-| `toolView.exclude` | `[]` | 保持原生渲染的完整工具名，可包含内置工具；仅在 JSON 文件中编辑 |
+| `enabled` | `true` | `pi-open-tui` 总开关 |
+| `header` | `true` | 替换顶部信息栏；关闭后将位置留给 Pi 或其他扩展 |
+| `inlineFooter` | `false` | 将两条主底栏嵌入兼容输入框的上下边框（扩展状态行仍独立显示） |
+| `copyButtons` | `true` | 全屏模式下在代码块、用户消息和非空输入草稿上显示 `[Copy]` 按钮 |
+| `settingsLanguage` | `"en"` | `"en"` 或 `"zh"`，切换 `/open-tui` 界面的语言 |
+| `cursorStyle` | `"block"` | `"block"`、`"bar"` 或 `"underline"`（后两者需要终端支持光标形状控制） |
+| `icons.mode` | `"auto"` | `"auto"`、`"nerd"`、`"unicode"` 或 `"ascii"`，详见[图标](#图标) |
+| `thinkingPeek.lines` | `1` | `0`（关闭）、`1` 或 `2`，在 Pi 开启 Hide thinking 时实时预览推理尾行 |
+| `toolView.mode` | `"native"` | `"native"` 或 `"compact"`，在 Pi 创建每条工具行时决定渲染方式 |
+| `toolView.extensionTools` | `false` | 紧凑模式下同时收纳扩展、MCP 以及同名替换内置工具的扩展 |
+| `toolView.exclude` | `[]` | 始终保持原生渲染的精确工具名列表，支持包含内置工具*（仅支持 JSON 配置）* |
 
-例如 `"toolView": { "mode": "compact", "extensionTools": true, "exclude": ["edit", "subagent_wait"] }` 会启用紧凑模式，并让这两个工具保留原生卡片。执行 `/reload` 或新开会话，可让已有工具行按新设置重建。
+例如，下面的配置会为所有工具启用紧凑视图，但让 `edit` 和 `subagent_wait` 保持原生卡片：
+
+```json
+{
+  "toolView": {
+    "mode": "compact",
+    "extensionTools": true,
+    "exclude": ["edit", "subagent_wait"]
+  }
+}
+```
+
+修改工具视图相关设置后，执行 `/reload` 或新开会话即可让已有历史记录按新规则重建。
 
 ### 底栏选项
 
-`open-tui.json` 中的顶层配置 `footerCwdFormat` 仅在 JSON 中编辑，设置界面没有对应行。可设为 `"auto"`（默认，空间足够时显示完整的主目录相对路径，变窄时显示目录名）、`"basename"`（始终显示目录名）或 `"full"`（不使用 `~` 的绝对路径，必要时缩短路径组成部分）。三种模式都会在窄行中进一步缩短。
+#### 路径与分支排版
 
-Git 分支在空间足够时完整显示；空间紧张时先缩短到 20 个显示列并保留状态计数，再按需继续缩短。Git 片段内部优先保留状态计数，再保留分支名。分离 HEAD 会保留短哈希，优先收起可选标签。这些规则适用于两种底栏布局，无需额外设置。
+- **`footerCwdFormat`** *（仅支持 JSON 的顶层配置）*：控制工作目录的显示风格。可选 `"auto"`（默认，空间充足时显示相对主目录路径，窄屏时收拢为目录名）、`"basename"`（始终只显示目录名）或 `"full"`（不使用 `~` 的完整绝对路径，必要时缩写中间层级）。在极窄窗口下，三种模式都会按需进一步截断。
+- **Git 分支名**：空间充裕时完整显示；行宽紧张时会先缩短到 20 个显示列（保留状态计数），必要时再继续缩短。Git 片段内部优先保住状态计数，其次才是分支名。分离 `HEAD` 时优先保留短哈希，先收起可选的标签。以上规则同时适用于常规底栏和内嵌底栏，无需额外开关。
 
-下面各键均为 `footerSegments` 内的布尔值。
+#### 底栏字段（`footerSegments`）
 
-| 键 | 默认值 | 内容或作用 |
+以下配置键均位于 `footerSegments` 下，取值为布尔值：
+
+| 配置键 | 默认值 | 说明 |
 | --- | --- | --- |
-| `cwd` | `true` | 当前工作目录，必要时缩短 |
-| `hostname` | `false` | 主机短名称，即第一个点之前的部分，配合服务器图标 |
-| `sessionName` | `false` | 会话名称，仅在已设置名称时显示 |
-| `gitBranch` | `true` | 分支名称；分离 HEAD 时显示 `HEAD` 和短提交哈希 |
-| `gitStatus` | `true` | 冲突、删除、修改、重命名、已暂存、未跟踪、stash 和 ahead/behind 数量 |
-| `gitCommit` | `false` | 指向分离 HEAD 提交的标签，仅在 `gitBranch` 开启时使用 |
-| `runtime` | `true` | 检测到的项目运行环境，以及可获取时的版本号 |
-| `context` | `true` | 上下文进度条、百分比和 Token 用量 |
-| `contextBar` | `true` | 进度条及其图标；关闭后仅保留百分比和 Token 用量 |
-| `tokens` | `true` | 累计输入/输出 Token，以及最新助手回复的缓存命中率 |
-| `cost` | `true` | Pi 报告的会话累计费用 |
-| `liveTps` | `true` | 工作计时器旁的流式速度估算 |
-| `extensionStatuses` | `true` | 独立的 `ctx.ui.setStatus()` 状态行，包括 MCP 状态 |
-| `extensionSegments` | `true` | 扩展通过[底栏事件接口](./footer-segments.md)嵌入主信息行的内容 |
-| `capitalizeProviderName` | `true` | 将服务商名称首字母大写；关闭后保留原始大小写 |
-| `nerdIconSpacing` | `false` | Nerd Font 图标后额外留一格，包括运行环境图标 |
+| `cwd` | `true` | 当前工作目录（空间不足时自动缩短） |
+| `hostname` | `false` | 短主机名（第一个点之前的部分），搭配服务器图标 |
+| `sessionName` | `false` | 当前会话名称（已命名时显示） |
+| `gitBranch` | `true` | 分支名；分离 `HEAD` 时显示 `HEAD` 与短提交哈希 |
+| `gitStatus` | `true` | 冲突、删除、修改、重命名、已暂存、未跟踪、stash 与 ahead/behind 计数 |
+| `gitCommit` | `false` | 指向分离 `HEAD` 提交的标签（需同时开启 `gitBranch`） |
+| `runtime` | `true` | 识别到的项目运行环境及可用版本号 |
+| `context` | `true` | 上下文进度条、百分比与 Token 用量 |
+| `contextBar` | `true` | 上下文中的可视化进度条与图标；关闭后仅保留百分比和 Token 数 |
+| `tokens` | `true` | 会话累计输入/输出 Token，以及最新助手回复的缓存命中率 |
+| `cost` | `true` | Pi 上报的会话累计费用 |
+| `liveTps` | `true` | 工作计时器旁显示的实时流式速度估算 |
+| `extensionStatuses` | `true` | 独立的 `ctx.ui.setStatus()` 状态行（包含 MCP 状态） |
+| `extensionSegments` | `true` | 扩展通过[底栏事件接口](./footer-segments.md)注入主底栏的片段 |
+| `capitalizeProviderName` | `true` | 将服务商名称首字母大写；关闭则保留原始大小写 |
+| `nerdIconSpacing` | `false` | 在 Nerd Font 图标后额外留一格空隙（含运行环境图标） |
 
-服务商/模型和工作/完成计时器没有独立显示开关，`liveTps` 仅控制速度估算。`extensionSegments` 只控制可见性，隐藏内容仍接收更新，生命周期仍保持可用；它与 `extensionStatuses` 相互独立。
+服务商/模型名称以及工作/完成计时器不设隐藏开关，`liveTps` 仅控制计时器旁的实时速度。关闭 `extensionSegments` 只会隐藏外部片段，不会中断其数据更新和生命周期，且与 `extensionStatuses` 互不影响。
 
 ### 遥测选项
 
-下面各键均为 `telemetry` 内的布尔值，默认全部为 `true`。
+以下配置键均位于 `telemetry` 下，默认全部为 `true`：
 
-| 键 | 作用 |
+| 配置键 | 说明 |
 | --- | --- |
-| `enabled` | 运行结束通知的总开关 |
+| `enabled` | 任务结束遥测汇总的总开关 |
 | `tps` | 基于服务商用量的每秒输出 Token |
-| `ttft` | 首次输出延迟 |
+| `ttft` | 首字输出延迟 |
 | `duration` | Agent 完整运行耗时 |
-| `tokens` | 被统计轮次的助手输入/输出数量 |
-| `stalls` | 流式输出停顿，仅检测到时显示 |
-| `cost` | 每百万报告 Token 的综合美元费率 |
+| `tokens` | 本次运行各统计轮次的助手输入/输出 Token |
+| `stalls` | 流式输出停顿（仅实际检测到停顿时才显示） |
+| `cost` | 每百万上报 Token 的综合美元费率 |
 
-底栏实时速度使用独立的 `footerSegments.liveTps` 开关。指标定义和限制见[用量与遥测](./implementation.md#用量与遥测)。
+底栏中的实时流式速度由 `footerSegments.liveTps` 单独控制。各指标的计算方式与边界条件见[用量与遥测](./implementation.md#用量与遥测)。
 
 ### 图标
 
 | `icons.mode` | 选择规则 |
 | --- | --- |
-| `auto` | stdout 不是 TTY、`TERM=dumb`，或首个已设置的 locale（依次为 `LC_ALL`、`LC_CTYPE`、`LANG`）不是 UTF-8 时使用 ASCII。否则，存在 `SSH_TTY` 或 `SSH_CONNECTION` 时使用 Unicode，本地使用 Nerd Font。未设置 locale 时通过 UTF-8 检查 |
-| `nerd` | 始终使用 Nerd Font 字形 |
-| `unicode` | 可移植 Unicode 图标，emoji 使用终端自身的回退字体 |
-| `ascii` | 纯文本图标 |
+| `auto` | 若 stdout 不是 TTY、`TERM=dumb`，或首个已配置的 locale（依次检查 `LC_ALL`、`LC_CTYPE`、`LANG`）不是 UTF-8，则使用 ASCII（未设置 locale 时默认通过 UTF-8 检查）。否则，检测到 SSH（`SSH_TTY` 或 `SSH_CONNECTION`）时使用 Unicode，本地终端默认使用 Nerd Font |
+| `nerd` | 始终使用 Nerd Font 图标 |
+| `unicode` | 通用 Unicode 符号（emoji 依赖终端自身的回退字体） |
+| `ascii` | 纯 ASCII 字符 |
 
-自动检测不会检查已安装字体。图标缺失时，请在终端配置中选中 Nerd Font，或切换到 `unicode`/`ascii`。SSH 客户端终端已配置 Nerd Font 时，可显式选择 `nerd`。
+`auto` 模式只检查终端环境，不会探测本机是否安装了字体。如果图标显示成方框，请在终端配置里选中 Nerd Font，或直接改用 `unicode` / `ascii`。通过 SSH 连接且本地客户端已配置 Nerd Font 时，可以手动设为 `nerd`。
 
-如果较宽的 Nerd Font 图标占用了标签前的间隔，可开启**底栏 → 其他 → Nerd 图标后额外留空**（`footerSegments.nerdIconSpacing`）。普通和内嵌底栏都适用，Unicode/ASCII 图标和紧凑 Git 状态标记不受影响。Kitty 用户也可在 `kitty.conf` 中设置 `narrow_symbols U+E000-U+F8FF 1`。
+如果部分较宽的 Nerd Font 图标紧贴甚至压住后面的文字，可以开启 **底栏 → 其他 → Nerd 图标后额外留空**（`footerSegments.nerdIconSpacing`）。该项同时作用于常规和内嵌底栏，不影响 Unicode/ASCII 图标和紧凑 Git 标记。Kitty 用户也可以直接在 `kitty.conf` 中添加 `narrow_symbols U+E000-U+F8FF 1`。
 
 ## Default JSON
 
 The complete default configuration is shared by both language references. Set `settingsLanguage` to `"zh"` for the Chinese settings interface.
 
-以下为两种语言共用的完整默认配置。将 `settingsLanguage` 改为 `"zh"` 即可使用中文设置界面。
+以下为中英文共用的完整默认配置。将 `settingsLanguage` 设为 `"zh"` 即可将设置面板切换为简体中文。
 
 ```json
 {

@@ -2,109 +2,116 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-A polished terminal interface for the [Pi](https://pi.dev) coding agent.
+A cleaner, more informative terminal UI for the [Pi](https://pi.dev) coding agent.
 
 ![pi-open-tui preview](https://raw.githubusercontent.com/OldSuns/pi-open-tui/main/assets/preview_dashboard_1.png)
 
-## Highlights
+## What you get
 
-- **Pi header** with model, thinking level, working directory, and useful slash-command hints
-- **Responsive footer** with Git state, detected runtime, context usage, tokens, cost, and extension status
-- **Framed editor** with block, bar, and underline cursors, preserving compatible editors from other extensions
-- **Project awareness** for 50+ runtimes and detailed Git state, including ahead/behind, staged, modified, untracked, stash, and detached HEAD
-- **Turn telemetry** with generation speed, time to first token, duration, stalls, tokens, and cost rate
-- **Thinking peek** with a live preview of hidden reasoning while the model works
-- **Compact tool view** with edit/write previews and optional support for extension and MCP tools
-- **Fullscreen Copy buttons** for code blocks, user messages, and input drafts
-- **Interactive settings** in English and Simplified Chinese through `/open-tui`
+- **Branded Pi header** — model, thinking level, working directory, and quick slash-command hints at a glance
+- **Responsive two-row footer** — directory, Git state, detected runtime, live timer, context usage, tokens, cost, and extension status, gracefully adapting to narrow terminals
+- **Framed editor** — block, bar, and underline cursor styles, built to play nicely with compatible custom editors from other extensions
+- **Project & Git awareness** — detects 50+ runtimes and tracks detailed Git state (ahead/behind, staged, modified, untracked, stash, and detached HEAD)
+- **Turn telemetry** — end-of-run summary with TPS, TTFT, duration, stalls, token breakdown, and effective cost rate
+- **Thinking peek** — live 1- or 2-line preview of hidden reasoning while the model is thinking
+- **Compact tool view** — scannable call summaries with syntax-highlighted edit/write previews, plus optional support for extension and MCP tools
+- **Fullscreen Copy buttons** — one-click `[Copy]` for code blocks, user messages, and input drafts
+- **Interactive settings** — configure everything live in English or Simplified Chinese with `/open-tui`
 
-## Requirements
+## Quick start
 
-- Pi 1.6.1 or later
-- Node.js 22.19.0 or later (Pi's minimum)
+### Requirements
+
+- Pi **1.6.1** or later
+- Node.js **22.19.0** or later (Pi's minimum)
 - A terminal with UTF-8 and color support
-- A [Nerd Font](https://www.nerdfonts.com/font-downloads) for the full icon set (optional; Unicode and ASCII modes are available)
+- A [Nerd Font](https://www.nerdfonts.com/font-downloads) for the full icon set *(optional — Unicode and ASCII modes are built in)*
 
-## Install
-
-Install the extension:
+### Install
 
 ```bash
 pi install npm:pi-open-tui
 ```
 
-Or try it for one session:
+Want to try it for a single session first?
 
 ```bash
 pi -e npm:pi-open-tui
 ```
 
-## Font and icons
+### Fonts and icons
 
-For the full icon set, install a [Nerd Font](https://www.nerdfonts.com/font-downloads), select it in your terminal profile, and restart the terminal. Installing the font in the OS alone is not enough for apps such as VS Code or Windows Terminal.
+To get the full icon set, install a [Nerd Font](https://www.nerdfonts.com/font-downloads), select it in your terminal's font settings, and restart the terminal. Note that apps like VS Code and Windows Terminal require configuring the font in their own profiles—installing it in the OS alone isn't enough.
 
-In `/open-tui`, **Appearance → Icons** offers `auto`, `nerd`, `unicode`, and `ascii`. The default `auto` mode checks the terminal environment, not the installed font. If icons appear as boxes, choose `unicode`; if your terminal has a Nerd Font, you can force `nerd`, including over SSH.
+You can switch icon styles anytime in `/open-tui` under **Appearance → Icons** (`auto`, `nerd`, `unicode`, `ascii`). Because `auto` inspects the terminal environment rather than installed fonts, pick `unicode` if you see missing-glyph boxes, or force `nerd` when your terminal (including over SSH) already has a Nerd Font configured.
 
-See [icon detection and spacing](./docs/configuration.md#icons) for automatic selection rules and the Kitty spacing option.
+For automatic detection rules and Kitty spacing tweaks, see [icon detection and spacing](./docs/configuration.md#icons).
 
 ## Configuration
 
-Run `/open-tui` to open the settings dialog. Its **General**, **Appearance**, **Footer**, and **Telemetry** tabs are available in English and Simplified Chinese and adapt to the terminal size. Use Tab/Shift+Tab or ←/→ to switch tabs, ↑/↓ to move, Enter/Space to change a value, and Esc/q to close.
+Run `/open-tui` to open the interactive settings dialog. It organizes options into **General**, **Appearance**, **Footer**, and **Telemetry** tabs, supports both English and Simplified Chinese, and adapts to your terminal size.
 
-Settings are stored in `open-tui.json` inside Pi's agent directory (default: `~/.pi/agent`; overridden by `PI_CODING_AGENT_DIR`). If saving fails, a warning explains that the change applies only to the current session.
+- `Tab` / `Shift+Tab` or `←` / `→` — switch tabs
+- `↑` / `↓` — move between options
+- `Enter` / `Space` — toggle or cycle value
+- `Esc` / `q` — close
 
-| Setting | Where to find it | Default |
+Settings are saved to `open-tui.json` in Pi's agent directory (`~/.pi/agent` by default, or `PI_CODING_AGENT_DIR` when set). If writing to disk fails, a warning lets you know your changes apply to the current session only.
+
+| Setting | Location in `/open-tui` | Default |
 | --- | --- | --- |
-| Header and settings language | General → Interface | Header on, English |
+| Header & settings language | General → Interface | Header on, English |
 | Thinking peek | General → Messages & tools | 1 line |
-| Copy buttons | General → Messages & tools | On, fullscreen only |
+| Copy buttons | General → Messages & tools | On (fullscreen only) |
 | Tool view | General → Messages & tools | Native |
 | Footer in editor border | General → Footer | Off |
-| Icons and cursor style | Appearance | Auto icons, block cursor |
-| Footer fields and telemetry measurements | Footer / Telemetry | Individually configurable |
+| Icons & cursor style | Appearance | Auto icons, block cursor |
+| Footer fields & telemetry metrics | Footer / Telemetry | Individually toggleable |
 
-Selecting **Tool view: Compact** reveals **Compact extension tools** as a child setting. Switching back to Native hides it and retains its value. The [configuration reference](./docs/configuration.md#english) contains the complete JSON defaults, every option, and tool exclusions.
+Switching **Tool view** to **Compact** reveals **Compact extension tools** underneath it; switching back to **Native** hides the child toggle without forgetting its saved value. For the full JSON schema, defaults, and tool exclusions, see the [configuration reference](./docs/configuration.md#english).
 
-## Header, footer, and editor
+## Features
 
-The header provides model and project context with command hints. The two main footer rows keep location, Git state, runtime, a working/done timer, context usage, model details, tokens, and cost visible as space allows. Fields can be toggled individually; the layout shortens or hides lower-priority information in narrow terminals.
+### Header, footer, and editor
 
-Both footer layouts show the full home-relative working directory and Git branch when space allows. As the row fills, paths compact to the directory name and branches shorten before lower-priority fields are dropped. Git status counts take precedence over the branch name within the Git segment. For a fixed directory-name or absolute-path preference, set the JSON-only `footerCwdFormat` option in the [configuration reference](docs/configuration.md#footer-options).
+The **header** surfaces your active model, project context, and useful command hints right at the top. Below the conversation, the **two-row footer** keeps your directory, Git state, detected runtime, running timer, context bar, model details, tokens, and session cost visible—and every field can be toggled on or off.
 
-Git status refreshes after tool execution, including commits on the current branch. Rapid tool activity is combined into periodic refreshes, with any pending refresh expedited when the agent run ends.
+- **Smart width handling** — When there's room, the footer shows the full `~`-relative path and Git branch. As the window narrows, it compacts paths and shortens branches first, keeping Git status counts visible before dropping lower-priority fields. Prefer a fixed basename or absolute path? Set `footerCwdFormat` in `open-tui.json` (see [footer options](./docs/configuration.md#footer-options)).
+- **Live Git updates** — Git status refreshes after tool runs (including commits on the current branch), batching rapid bursts and flushing any pending update as soon as the agent finishes.
+- **Zero-activation Python detection** — In trusted projects, the footer reads the Python version from `.venv/pyvenv.cfg` first (so `uv` environments work without activation or spawning Python), falls back to `VIRTUAL_ENV`, and finally checks `python3 --version` on `PATH`. Untrusted projects or unavailable versions show only the Python icon. Reload Pi after switching environments to refresh.
+- **Complete usage accounting** — Footer token and cost totals include assistant replies, tool-reported usage, compaction and branch summaries, and cache warming. The cache-hit percentage reflects the latest assistant response.
+- **Footer in editor border** — Turn on **Footer in editor border** to embed the two main footer rows directly into the editor's top and bottom borders while keeping extension status rows below. Compatible editors keep their normal input handling, completion, and ghost text; editors that can't be framed automatically stay on the separate footer.
+- **Extension-friendly** — Other extensions can render their own status rows or [publish segments directly into the main footer](./docs/footer-segments.md).
 
-In projects Pi marks as trusted, the footer reads the Python version recorded in `pyvenv.cfg` from `.venv` in the working directory, then from `VIRTUAL_ENV` if there is no project environment. This works with uv without activation or running the virtual environment's interpreter. If `.venv` is absent and `VIRTUAL_ENV` is unset or empty, the footer queries `python3 --version` using PATH, with the OS temporary directory as the working directory. Untrusted projects or unavailable versions show only the Python symbol. Reload Pi after changing environments to refresh the display.
+See [editor compatibility and layout](./docs/implementation.md#editor-and-layout) for integration details.
 
-Footer token and cost totals include assistant responses, tool-reported usage, compaction and branch summaries, and cache warming. The cache-hit percentage describes the latest assistant response. Other extensions can use separate status rows or [contribute text directly to the main footer](./docs/footer-segments.md).
+### Turn telemetry
 
-Enable **Footer in editor border** to move the two main rows into the editor's top and bottom borders. Extension status rows remain below the editor. Compatible editors keep their input behavior, completion, and ghost text; editors that cannot be framed retain a separate footer. See [editor compatibility and layout](./docs/implementation.md#editor-and-layout) for the integration boundaries.
-
-## Turn telemetry
-
-After each complete agent run, pi-open-tui shows one transient result, combining its assistant turns:
+After each completed agent run, `pi-open-tui` displays a single transient summary across its assistant turns:
 
 ```text
 > TPS 42.5 tok/s | ~ TTFT 1.2s | + 29.7s | ↑ 567 | ↓ 1.2k | ! stall 1x / 4.3s | $ $3.60/M
 ```
 
-TPS measures provider-reported output tokens over generation time, including waiting and stalls but excluding tool execution between turns. The working timer also shows an estimated live speed such as `~54 tok/s` during streaming. The `$ / M` field is the effective rate per million tokens for the run; the footer shows cumulative session cost.
+- **TPS** divides provider-reported output tokens by generation time (including wait and stalls, excluding tool execution between turns). While streaming, the footer timer also shows a live speed estimate like `~54 tok/s`.
+- **`$ / M`** shows the effective rate per million tokens for that run, whereas the footer tracks cumulative session spend.
 
-Toggle notification fields under **Telemetry → Measurements**, or live speed under **Footer → Runtime → Live TPS**. See [measurement definitions](./docs/implementation.md#usage-and-telemetry) for formulas, timing boundaries, and cache accounting.
+Toggle individual notification fields under **Telemetry → Measurements**, or live speed under **Footer → Runtime → Live TPS**. Exact formulas and timing boundaries are documented in [usage and telemetry](./docs/implementation.md#usage-and-telemetry).
 
-## Thinking peek
+### Thinking peek
 
-With Pi's **Hide thinking** enabled, pi-open-tui replaces the hidden block's `Thinking...` label with the latest reasoning tail while the model works:
+When Pi's **Hide thinking** is enabled, `pi-open-tui` replaces the static `Thinking...` placeholder with a live tail of the model's current reasoning:
 
 ```text
 ~ think ⠋ previous thought
           latest thought
 ```
 
-Choose **Off**, **1 line**, or **2 lines** under **General → Messages & tools → Thinking peek**. The ticker appears only when the model streams reasoning, settles on a check mark when the answer begins, and returns to Pi's native label after the task settles. It follows Pi's Hide thinking toggle immediately and clips text to fit the available width.
+Choose **Off**, **1 line**, or **2 lines** under **General → Messages & tools → Thinking peek**. The preview only appears while reasoning streams, ticks to a checkmark once the answer begins, and returns to Pi's native label after the run settles. It follows Pi's Hide thinking toggle immediately and clips cleanly to fit the available width.
 
-## Tool view
+### Compact tool view
 
-**Native** remains the default. Select **General → Messages & tools → Tool view → Compact** to display Pi's built-in tools (`read`, `bash`, `powershell`, `edit`, `write`, `grep`, `find`, `ls`, and the opt-in `codemode` and `tool_search`) as call and summary rows:
+Tool rendering defaults to **Native**. Switch **General → Messages & tools → Tool view** to **Compact** to turn Pi's built-in tools (`read`, `bash`, `powershell`, `edit`, `write`, `grep`, `find`, `ls`, plus the opt-in `codemode` and `tool_search`) into clean call-and-summary rows:
 
 ```text
 ● Read(extensions/open-tui/footer.ts:1-120)
@@ -124,19 +131,18 @@ Choose **Off**, **1 line**, or **2 lines** under **General → Messages & tools 
      browser_snapshot · browser_click · browser_screenshot
 ```
 
-- Successful `edit` and `write` calls show syntax-highlighted previews of up to 16 rows, with a hint to expand longer output.
-- Running shell calls show recent output and elapsed time; errors retain their error summary.
-- `codemode` shows up to three recent nested calls with status, arguments, and duration, followed by the script status, total call counts, elapsed time, and one output or error line. Image counts and output truncation remain visible; expand to see earlier calls and full output. Its call detail skips the optional script options header.
-- `tool_search` shows the number of loaded tools and up to three tool names, with an expansion hint for more. Neither tool requires **Compact extension tools**.
-- Click a row to expand its native card, or use `Ctrl+O` to expand all rows. Tools, arguments, results, and model-visible content are unchanged.
-- Enable **Compact extension tools** to include extension and MCP tools. Use `toolView.exclude` in the config file for tools that should keep native rendering. Recognized `@ff-labs/pi-fff` tools receive search-specific summaries.
-- Changing the mode affects newly created rows. Use `/reload` or a new session to apply it to the whole transcript.
+- **Edit & write previews** — Successful `edit` and `write` calls display syntax-highlighted previews of up to 16 rows, with a hint to expand longer changes.
+- **Live shell feedback** — Running shell commands show recent output and elapsed time; failures keep their error summary.
+- **Built-in `codemode` & `tool_search`** — `codemode` surfaces up to three recent nested calls along with total counts, elapsed time, and a one-line output or error summary; `tool_search` shows how many tools loaded and previews up to three names. Both work automatically in Compact mode without enabling **Compact extension tools**.
+- **Expand on demand** — Click any row to open its native card, or press `Ctrl+O` to expand everything. Underlying tool calls, results, and model-visible content are never altered.
+- **Extension & MCP tools** — Enable **Compact extension tools** to include extension and MCP tools (with dedicated search summaries for `@ff-labs/pi-fff`). Add specific tool names to `toolView.exclude` in `open-tui.json` if you want them to stay native.
+- **Applies to new rows** — Toggling the mode affects newly created rows; run `/reload` or start a new session to restyle the full transcript.
 
-See [tool rendering details](./docs/implementation.md#tool-rendering) for preview rules, extension summaries, and renderer compatibility.
+See [tool rendering details](./docs/implementation.md#tool-rendering) for preview limits, extension summaries, and renderer compatibility.
 
-## Copy buttons
+### Copy buttons
 
-In fullscreen mode (Pi's `tuiMode: "fullscreen"`), completed code blocks show a clickable `[Copy]` label in their rounded frame when there is enough width. User messages have a Copy label too. Clicking copies the source text and Pi flashes `Copied!`.
+In fullscreen mode (`tuiMode: "fullscreen"`), completed code blocks get a rounded frame with a clickable `[Copy]` button whenever there's enough width, and user messages get one too. Click to copy the source text—Pi flashes `Copied!` to confirm.
 
 ```text
 ╭─ sh ─────────────── [Copy] ╮
@@ -144,17 +150,16 @@ In fullscreen mode (Pi's `tuiMode: "fullscreen"`), completed code blocks show a 
 ╰────────────────────────────╯
 ```
 
-Code labels copy code without fences, preserving indentation and tabs. User-message labels copy the original message. Streaming code blocks gain their label when streaming finishes; regular mode and thinking blocks keep Pi's plain fences. Use Pi's `/copy` to copy a whole assistant reply.
+- **Clean copies** — Code buttons copy raw code without markdown fences while preserving indentation and tabs; user-message buttons copy your original message. Streaming code blocks gain their button as soon as streaming finishes, while regular mode and thinking blocks keep Pi's native fences. (To copy an entire assistant reply, use Pi's `/copy` command.)
+- **Input drafts** — Any nonempty draft in a compatible editor also gets a `[Copy]` button in an open gap along the bottom border (falling back to the top border if needed). It copies the full draft—including expanded folded pastes—without moving your cursor or stealing focus, and hides automatically when the border doesn't have enough room.
 
-A nonempty draft in a compatible input editor also gets a `[Copy]` button in a free border gap, preferring the bottom border and falling back to the top. It copies the complete draft, including expanded folded pastes, without moving the cursor or changing focus. Footer, working-status, and scroll information stay intact; the button is hidden if neither border has enough space.
-
-Toggle **General → Messages & tools → Copy buttons** to enable or disable this feature. [Copy-button details](./docs/implementation.md#copy-button-behavior) cover width limits, cached blocks, and interaction with other renderers.
+Toggle this feature under **General → Messages & tools → Copy buttons**. Width thresholds and renderer details are covered in [copy-button behavior](./docs/implementation.md#copy-button-behavior).
 
 ## Documentation
 
-- [Configuration reference](./docs/configuration.md#english) — complete defaults, options, and icon selection
-- [Implementation and compatibility](./docs/implementation.md#english) — measurement formulas, layout, rendering, and lifecycle
-- [Extension footer segments](./docs/footer-segments.md) — public events and an integration example for extension authors
+- [Configuration reference](./docs/configuration.md#english) — complete defaults, all options, and icon selection rules
+- [Implementation and compatibility](./docs/implementation.md#english) — telemetry formulas, layout rules, rendering details, and lifecycle
+- [Extension footer segments](./docs/footer-segments.md) — public events and integration example for extension authors
 - [Changelog](./CHANGELOG.md) — released and upcoming changes
 
 ## Local development
@@ -166,19 +171,19 @@ npm run typecheck
 pi -e .
 ```
 
-CI checks Pi 1.6.1 and the latest release on Node.js 22.19.0 and 24 across Linux, Windows, and macOS. Keep all Pi packages on the same version. Use `pi -e .` to check terminal fonts, mouse interaction, and cursor support interactively.
+CI verifies Pi 1.6.1 and the latest release on Node.js 22.19.0 and 24 across Linux, Windows, and macOS (keep all Pi packages on the same version when testing locally). Run `pi -e .` to test fonts, mouse interactions, and cursor styles interactively.
 
 ## Acknowledgements
 
-This project builds on several Pi community packages:
+`pi-open-tui` builds on ideas and patterns from several great Pi community packages:
 
-- **[pi-haiku](https://github.com/nnocte/pi-haiku)** — two-line footer structure and working timer
+- **[pi-haiku](https://github.com/nnocte/pi-haiku)** — two-line footer layout and working timer
 - **[pi-claude-code-tui](https://github.com/Phoobobo/pi-claude-code-tui)** — Pi logo artwork and rounded editor border technique
-- **[pi-zentui](https://github.com/lmilojevicc/pi-zentui)** — Starship-style footer segments, runtime detection, session lifecycle, and settings UI pattern
+- **[pi-zentui](https://github.com/lmilojevicc/pi-zentui)** — Starship-style footer segments, runtime detection, session lifecycle, and settings dialog pattern
 - **[pi-tps](https://github.com/monotykamary/pi-tps)** — turn timing, stall detection, and conservative TPS measurement
 - **[pi-polish](https://github.com/Pringled/pi-extensions/blob/main/packages/pi-polish)** — compact tool-call rows and syntax-highlighted edit diffs
 
-The logo artwork is derived from Pi's official install script (`pi.dev/install.sh`). Runtime detection and Git porcelain parsing borrow structure from `pi-zentui`.
+The logo artwork is derived from Pi's official install script (`pi.dev/install.sh`), and runtime detection and Git porcelain parsing borrow structure from `pi-zentui`.
 
 Special thanks to the **[LINUX DO](https://linux.do)** community for its support.
 

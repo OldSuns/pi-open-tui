@@ -2,55 +2,64 @@
 
 [Project overview](../README.md) · [Configuration](./configuration.md#english) · [Implementation and compatibility](./implementation.md#english)
 
-Extensions use `pi.events` to add text to either main footer row, including the editor borders when `inlineFooter` is enabled. No additional status row is created.
+Other Pi extensions can use `pi.events` to inject custom text directly into either main footer row—including the editor borders when `inlineFooter` is enabled—without adding an extra status row.
 
 ## Events
 
 | Event | Payload | Purpose |
 | --- | --- | --- |
-| `open-tui:footer:set` | `{ lifecycle, key, position, text, compactText?, order?, priority? }` | Insert or completely replace the entry with this key |
-| `open-tui:footer:remove` | `{ lifecycle, key }` | Remove an entry; a missing key has no effect |
-| `open-tui:footer:query` | `undefined` | Request current availability |
-| `open-tui:footer:state` | `{ available: true, lifecycle: string }` or `{ available: false }` | Announce availability changes and answer queries |
+| `open-tui:footer:set` | `{ lifecycle, key, position, text, compactText?, order?, priority? }` | Insert or completely replace the segment for `key` |
+| `open-tui:footer:remove` | `{ lifecycle, key }` | Remove a segment (no-op if `key` doesn't exist) |
+| `open-tui:footer:query` | `undefined` | Ask `pi-open-tui` for its current availability and lifecycle |
+| `open-tui:footer:state` | `{ available: true, lifecycle: string }` or `{ available: false }` | Broadcast availability changes and answer queries |
 
-Use a nonempty, extension-prefixed `key`, such as `system-memory:usage`. `text` and optional `compactText` are strings; supported ANSI colors are preserved, while terminal commands and line breaks are filtered. Empty or style-only text is invisible. Malformed messages, unknown anchors and stale lifecycles are ignored; extra unknown fields are tolerated.
+**Payload rules**
 
-`set` replaces all fields, so omitted optional fields return to their defaults. Event names and payloads have no version number; future additions must remain compatible.
+- Choose a nonempty, extension-prefixed `key` (for example, `system-memory:usage`) to avoid collisions.
+- `text` and optional `compactText` are strings. Supported ANSI color codes are preserved, while terminal control commands and line breaks are stripped. Empty or style-only strings are treated as invisible.
+- `open-tui:footer:set` replaces the entire entry, so omitting an optional field resets it to its default.
+- Malformed payloads, unknown anchors, and stale lifecycles are silently ignored; extra unrecognized fields are tolerated. Event names and payloads are unversioned, so future additions stay backwards-compatible.
 
 ## Placement and width
 
-Choose exactly one `position` form:
+Provide a `position` using one of these three forms:
 
-| Position | Meaning |
+| `position` | Meaning |
 | --- | --- |
-| `{ row: 1, side: "left", edge: "end" }` | Explicit region: row `1` or `2`, side `"left"` or `"right"`, optional edge `"start"` or `"end"` (default) |
+| `{ row: 1, side: "left", edge: "end" }` | Explicit region: `row` (`1` or `2`), `side` (`"left"` or `"right"`), and optional `edge` (`"start"` or `"end"`, default `"end"`) |
 | `{ before: "git" }` | Before a built-in anchor |
 | `{ after: "cost" }` | After a built-in anchor |
 
-In inline mode, rows 1 and 2 become the top and bottom editor borders. Explicit regions stay on their chosen side. Relative positions follow the anchor; all anchors remain usable when their built-in content is hidden or absent. Their order and location are:
+In inline mode, rows `1` and `2` map to the top and bottom editor borders. Explicit regions stay on their specified side, while relative positions travel with their anchor. All built-in anchors remain valid even when their built-in field is hidden or empty:
 
 | Mode | Row 1 left | Row 1 right | Row 2 left | Row 2 right |
 | --- | --- | --- | --- | --- |
-| Regular | cwd, hostname, sessionName, git, runtime, timer | context | model | tokens, cost |
-| Inline | sessionName, git | cwd, hostname, runtime, timer, context | model | tokens, cost |
+| Regular | `cwd`, `hostname`, `sessionName`, `git`, `runtime`, `timer` | `context` | `model` | `tokens`, `cost` |
+| Inline | `sessionName`, `git` | `cwd`, `hostname`, `runtime`, `timer`, `context` | `model` | `tokens`, `cost` |
 
-`tokens` represents the complete token statistics group. Region/start entries precede its anchors, and region/end entries follow them. At each anchor, entries appear before or after its text. Within each placement, `order` (default `0`) sorts ascending, then `key` uses ordinary string ordering, independent of load order or locale.
+Here, `tokens` represents the full token statistics group. Region `start` entries render before the region's built-in anchors, and `end` entries render after them; relative entries render before or after their target anchor. Within the same placement slot, segments sort by ascending `order` (default `0`), then by standard string order on `key` (independent of extension load order or locale).
 
-`priority` defaults to `-1`; higher values survive longer when space is limited. Both `order` and `priority` must be finite numbers. Built-in priorities are `cwd: 4`, `hostname/timer: 3`, `sessionName: 2`, `git: 1`, `runtime/context: 0` on row 1, and `tokens: 2`, `cost: 1`, `model: 0` on row 2.
+**Priority and shrinking**
 
-Both sides share the available row width. Shorter, nonempty `compactText` forms are tried in ascending priority order before truncating or removing lower-priority content; ties follow display order. A row without visible contributions retains its existing layout.
+- `priority` defaults to `-1`; higher values survive longer when horizontal space is tight. Both `order` and `priority` must be finite numbers.
+- Built-in priorities are `cwd: 4`, `hostname/timer: 3`, `sessionName: 2`, `git: 1`, `runtime/context: 0` on row 1, and `tokens: 2`, `cost: 1`, `model: 0` on row 2.
+- Both sides share the row's available width. Under space pressure, shorter nonempty `compactText` variants are swapped in by ascending priority before truncating or dropping lower-priority segments (ties follow display order). Rows without visible contributions keep their normal built-in layout.
 
 ## Lifecycle and visibility
 
-1. Register the `state` listener in your extension factory. Save the context in `session_start`, then emit `query`. Ignore announcements before initialization and repeated announcements for the same lifecycle.
-2. On a new available lifecycle, publish current content using that identifier. It identifies the current footer mount, not a protocol version. Disabling open-tui, replacing its footer or ending the session invalidates it and clears contributions.
-3. For asynchronous data, capture the lifecycle before the request and discard obsolete results. If data depends on a provider/model, also compare that identity and a request sequence. Stop pending work on shutdown; never publish through a Pi instance whose runtime has been replaced.
+Follow this lifecycle pattern to stay cleanly in sync with `pi-open-tui`:
 
-`footerSegments.extensionSegments` defaults to `true` and controls visibility only: hidden entries still receive updates, and availability and lifecycle stay unchanged. `footerSegments.extensionStatuses` separately controls normal `ctx.ui.setStatus()` rows. A contributor can use those rows as fallback while unavailable, clearing its own fallback when publishing a footer segment.
+1. **Subscribe early, query on start**: Register your `open-tui:footer:state` listener in the extension factory. Save the context in `session_start`, then emit `open-tui:footer:query`. Ignore announcements that arrive before initialization or repeat the current lifecycle.
+2. **Publish against the active lifecycle**: Whenever a new available `lifecycle` arrives, publish your current segment using that identifier. `lifecycle` identifies the current footer mount (not a protocol version); disabling `pi-open-tui`, replacing its footer, or ending the session invalidates it and clears all contributions.
+3. **Guard async work**: Capture `lifecycle` before starting an async request and discard stale results if it changes. If your data also depends on the active provider/model, check that identity and a request sequence number too. Cancel pending timers or requests on `session_shutdown`, and never publish through a Pi instance whose runtime has been replaced.
+
+**Visibility and fallback**
+
+`footerSegments.extensionSegments` defaults to `true` and controls visibility only—hidden segments still receive updates, and availability and lifecycle remain active. Separately, `footerSegments.extensionStatuses` controls standard `ctx.ui.setStatus()` rows. When `pi-open-tui` is unavailable, you can fall back to `ctx.ui.setStatus()` and clear that fallback row as soon as a footer lifecycle becomes available.
 
 ## System memory example
 
-Save as `system-memory.ts` and run `pi -e ./system-memory.ts` with pi-open-tui installed. This reads real system memory every five seconds, places it after cost and handles fallback and cleanup.
+Save the snippet below as `system-memory.ts` and run `pi -e ./system-memory.ts` alongside `pi-open-tui`. It polls system memory every 5 seconds, places the reading right after `cost`, falls back to a regular status row when `pi-open-tui` isn't active, and cleans up on shutdown.
 
 ```typescript
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
