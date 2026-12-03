@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.4.9] - 2026-12-03
+
+### Added
+
+- Add a JSON-only `footerCwdFormat` option for automatic, directory-name, or absolute-path display (#109).
+
+### Changed
+
+- Adapt working-directory paths and Git branch names to available width in both footer layouts, keeping full text when space allows and prioritizing Git status counts as space narrows (#109).
+
+### Fixed
+
+- Align footer thinking-level colors with Pi's theme, including the `max` level and custom-theme fallbacks (#111).
+
 ## [0.4.8] - 2026-12-01
 
 ### Breaking Changes
