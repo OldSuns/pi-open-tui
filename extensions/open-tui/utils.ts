@@ -260,6 +260,8 @@ export function providerColor(provider: string): ThemeColor {
 
 export function effortColor(level: ThinkingLevel | string | undefined): ThemeColor {
 	switch (level) {
+		case "off":
+			return "thinkingOff";
 		case "minimal":
 			return "thinkingMinimal";
 		case "low":
@@ -270,8 +272,10 @@ export function effortColor(level: ThinkingLevel | string | undefined): ThemeCol
 			return "thinkingHigh";
 		case "xhigh":
 			return "thinkingXhigh";
+		case "max":
+			return "thinkingMax";
 		default:
-			return "thinkingMedium";
+			return "thinkingOff";
 	}
 }
 
