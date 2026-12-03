@@ -11,8 +11,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import type {
 	ExtensionContext,
 	ReadonlyFooterDataProvider,
-	Theme,
 } from "@earendil-works/pi-coding-agent";
+import { Theme } from "@earendil-works/pi-coding-agent";
 import type { Component, TUI } from "@earendil-works/pi-tui";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { DEFAULT_CONFIG } from "../extensions/open-tui/config.ts";
@@ -25,6 +25,7 @@ import { clearRuntimeCache, readRuntimeInfo } from "../extensions/open-tui/runti
 import { getModelMeta, getUsageTotals, invalidateUsageCache, type FooterState } from "../extensions/open-tui/state.ts";
 import {
 	basenamePath,
+	effortColor,
 	fitSegmentsByPriority,
 	formatCwd,
 	sanitizeStatusPreservingStyles,
@@ -512,7 +513,7 @@ function footerFixture(options: {
 		ctx,
 		() => state,
 		() => config,
-		() => ({ provider: "OpenAI", model: "gpt-5", effort: options.effort ?? "off" }),
+		() => ({ provider: "OpenAI", model: "gpt-5", effort: Object.hasOwn(options, "effort") ? options.effort : "off" }),
 		{ setRequestRender() {}, scheduleGitRefresh() {}, ...options.hooks },
 	);
 	assert.ok(footerFactory);
@@ -527,6 +528,120 @@ function footerFixture(options: {
 	) as Component;
 	return { component, config, state, handle };
 }
+
+function thinkingTheme(includeMax = true): Theme {
+	return new Theme({
+		accent: "",
+		border: "",
+		borderAccent: "",
+		borderMuted: "",
+		success: "",
+		error: "",
+		warning: "",
+		muted: "",
+		dim: "",
+		text: "",
+		thinkingText: "",
+		userMessageText: "",
+		customMessageText: "",
+		customMessageLabel: "",
+		toolTitle: "",
+		toolOutput: "",
+		mdHeading: "",
+		mdLink: "",
+		mdLinkUrl: "",
+		mdCode: "",
+		mdCodeBlock: "",
+		mdCodeBlockBorder: "",
+		mdQuote: "",
+		mdQuoteBorder: "",
+		mdHr: "",
+		mdListBullet: "",
+		toolDiffAdded: "",
+		toolDiffRemoved: "",
+		toolDiffContext: "",
+		syntaxComment: "",
+		syntaxKeyword: "",
+		syntaxFunction: "",
+		syntaxVariable: "",
+		syntaxString: "",
+		syntaxNumber: "",
+		syntaxType: "",
+		syntaxOperator: "",
+		syntaxPunctuation: "",
+		thinkingOff: "#808080",
+		thinkingMinimal: "#708090",
+		thinkingLow: "#0000ff",
+		thinkingMedium: "#6666ff",
+		thinkingHigh: "#9900ff",
+		thinkingXhigh: "#ff00ff",
+		...(includeMax ? { thinkingMax: "#ff0000" } : {}),
+		bashMode: "",
+	}, {
+		selectedBg: "",
+		userMessageBg: "",
+		customMessageBg: "",
+		toolPendingBg: "",
+		toolSuccessBg: "",
+		toolErrorBg: "",
+	}, "truecolor");
+}
+
+test("effortColor follows Pi's thinking levels and off fallback", () => {
+	for (const [level, expected] of [
+		["off", "thinkingOff"],
+		["minimal", "thinkingMinimal"],
+		["low", "thinkingLow"],
+		["medium", "thinkingMedium"],
+		["high", "thinkingHigh"],
+		["xhigh", "thinkingXhigh"],
+		["max", "thinkingMax"],
+		[undefined, "thinkingOff"],
+		["", "thinkingOff"],
+		["future-level", "thinkingOff"],
+	] as const) {
+		assert.equal(effortColor(level), expected, `thinking level: ${String(level)}`);
+	}
+});
+
+test("both footer layouts follow Pi's thinking colors and custom theme fallback", (t) => {
+	for (const includeMax of [true, false]) {
+		const theme = thinkingTheme(includeMax);
+		for (const effort of ["max", "future-level"]) {
+			const fixture = footerFixture({ effort, theme });
+			t.after(() => fixture.handle.cleanup());
+			const label = `~ ${effort}`;
+			const color = effort === "max" ? "thinkingMax" : "thinkingOff";
+			const expected = theme.fg(color, label);
+			assert.equal(expected, theme.getThinkingBorderColor(effort === "max" ? "max" : "off")(label));
+			assert.notEqual(expected, theme.fg("thinkingMedium", label));
+			if (effort === "max") {
+				if (includeMax) assert.notEqual(expected, theme.fg("thinkingXhigh", label));
+				else assert.equal(expected, theme.fg("thinkingXhigh", label));
+			}
+			const bottom = fixture.handle.renderInline(160)!.bottom;
+			for (const row of [fixture.component.render(160)[1]!, `${bottom.left}${bottom.right}`]) {
+				assert.ok(row.includes(expected), `effort=${effort}, includeMax=${includeMax}: ${JSON.stringify(row)}`);
+			}
+		}
+	}
+});
+
+test("both footer layouts hide disabled or unavailable thinking levels", (t) => {
+	const ctx = { model: { provider: "openai", id: "gpt-5", reasoning: false } } as ExtensionContext;
+	const meta = getModelMeta(ctx, () => "max", true);
+	assert.equal(meta.effort, undefined);
+	const theme = thinkingTheme();
+	for (const effort of ["off", "", meta.effort]) {
+		const fixture = footerFixture({ effort, theme });
+		t.after(() => fixture.handle.cleanup());
+		const bottom = fixture.handle.renderInline(160)!.bottom;
+		for (const row of [fixture.component.render(160)[1]!, `${bottom.left}${bottom.right}`]) {
+			assert.match(stripAnsi(row), /gpt-5/);
+			assert.doesNotMatch(stripAnsi(row), /~|\boff\b|\bundefined\b/);
+		}
+	}
+});
 
 function topRows(fixture: ReturnType<typeof footerFixture>, width: number): string[] {
 	const { left, right } = fixture.handle.renderInline(width)!.top;
