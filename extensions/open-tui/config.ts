@@ -18,7 +18,6 @@ export interface FooterSegments {
 	hostname: boolean;
 	sessionName: boolean;
 	gitBranch: boolean;
-	truncateGitBranch: boolean;
 	gitStatus: boolean;
 	gitCommit: boolean;
 	runtime: boolean;
@@ -91,7 +90,6 @@ export const DEFAULT_CONFIG: OpenTuiConfig = {
 		hostname: false,
 		sessionName: false,
 		gitBranch: true,
-		truncateGitBranch: true,
 		gitStatus: true,
 		gitCommit: false,
 		runtime: true,

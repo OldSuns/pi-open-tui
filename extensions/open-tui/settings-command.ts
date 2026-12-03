@@ -14,7 +14,7 @@ import {
 	truncateToWidth,
 	visibleWidth,
 } from "@earendil-works/pi-tui";
-import { CWD_FORMATS, type CursorStyle, type IconMode, type OpenTuiConfig, type SettingsLanguage, type ThinkingPeekLines } from "./config.ts";
+import type { CursorStyle, IconMode, OpenTuiConfig, SettingsLanguage, ThinkingPeekLines } from "./config.ts";
 
 interface SettingItem {
 	id: string;
@@ -66,11 +66,9 @@ const COPY = {
 			cursorStyle: "Cursor style",
 			iconMode: "Icon mode",
 			cwd: "CWD",
-			footerCwdFormat: "CWD format",
 			hostname: "Hostname",
 			sessionName: "Session name",
 			gitBranch: "Git branch",
-			truncateGitBranch: "Limit branch to 20 characters",
 			gitStatus: "Git status",
 			gitCommit: "Git tag (detached HEAD)",
 			runtime: "Project runtime",
@@ -94,7 +92,6 @@ const COPY = {
 			thinkingPeek: { off: "Off", one: "1 line", two: "2 lines" },
 			toolView: { native: "Native", compact: "Compact" },
 			languages: { en: "English", zh: "简体中文" },
-			cwdFormats: { auto: "Automatic", basename: "Directory name", full: "Full path" },
 			cursorStyles: { block: "Block", bar: "Bar", underline: "Underline" },
 			icons: { auto: "Auto", nerd: "Nerd", unicode: "Unicode", ascii: "ASCII" },
 		},
@@ -129,11 +126,9 @@ const COPY = {
 			cursorStyle: "光标样式",
 			iconMode: "图标模式",
 			cwd: "当前目录",
-			footerCwdFormat: "目录格式",
 			hostname: "主机名",
 			sessionName: "会话名",
 			gitBranch: "Git 分支",
-			truncateGitBranch: "分支名最多显示 20 个字符",
 			gitStatus: "Git 状态",
 			gitCommit: "Git 标签（分离 HEAD）",
 			runtime: "项目运行环境",
@@ -157,7 +152,6 @@ const COPY = {
 			thinkingPeek: { off: "关闭", one: "单行", two: "双行" },
 			toolView: { native: "原生", compact: "紧凑" },
 			languages: { en: "English", zh: "简体中文" },
-			cwdFormats: { auto: "自动", basename: "目录名", full: "完整路径" },
 			cursorStyles: { block: "块", bar: "竖线", underline: "下划线" },
 			icons: { auto: "自动", nerd: "Nerd", unicode: "Unicode", ascii: "ASCII" },
 		},
@@ -271,7 +265,6 @@ function buildSegmentsItems(config: OpenTuiConfig, copy: SettingsCopy): SettingG
 			label: copy.sections.location,
 			items: [
 				{ id: "cwd", label: copy.labels.cwd, currentValue: flag(segs.cwd) },
-				{ id: "footerCwdFormat", label: copy.labels.footerCwdFormat, currentValue: copy.values.cwdFormats[config.footerCwdFormat] },
 				{ id: "hostname", label: copy.labels.hostname, currentValue: flag(segs.hostname) },
 				{ id: "sessionName", label: copy.labels.sessionName, currentValue: flag(segs.sessionName) },
 			],
@@ -280,7 +273,6 @@ function buildSegmentsItems(config: OpenTuiConfig, copy: SettingsCopy): SettingG
 			label: copy.sections.git,
 			items: [
 				{ id: "gitBranch", label: copy.labels.gitBranch, currentValue: flag(segs.gitBranch) },
-				{ id: "truncateGitBranch", label: copy.labels.truncateGitBranch, currentValue: flag(segs.truncateGitBranch) },
 				{ id: "gitStatus", label: copy.labels.gitStatus, currentValue: flag(segs.gitStatus) },
 				{ id: "gitCommit", label: copy.labels.gitCommit, currentValue: flag(segs.gitCommit) },
 			],
@@ -373,10 +365,6 @@ function handleSettingChange(
 		if (itemId === "cursorStyle") return cycleCursorStyle(config);
 	}
 	if (tab === "segments") {
-		if (itemId === "footerCwdFormat") {
-			const next = (CWD_FORMATS.indexOf(config.footerCwdFormat) + 1) % CWD_FORMATS.length;
-			return { ...config, footerCwdFormat: CWD_FORMATS[next]! };
-		}
 		return toggleSetting(config, itemId as keyof OpenTuiConfig["footerSegments"]);
 	}
 	if (tab === "telemetry") {

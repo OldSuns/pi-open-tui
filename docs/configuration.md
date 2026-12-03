@@ -45,7 +45,9 @@ For example, `"toolView": { "mode": "compact", "extensionTools": true, "exclude"
 
 ### Footer options
 
-The top-level `footerCwdFormat` setting accepts `"auto"` (default, home-relative with a 30-column cap), `"basename"` (directory name), or `"full"` (absolute path). In both footer layouts the path can shorten when space runs out.
+The top-level `footerCwdFormat` setting in `open-tui.json` is edited in JSON only; it has no settings-dialog row. It accepts `"auto"` (default, full home-relative path when space allows, then directory name), `"basename"` (directory name at every width), or `"full"` (absolute path without `~`, shortening path components when needed). All three modes can shorten further in narrow rows.
+
+Git branches display in full when space allows. Under pressure they first shorten to 20 display columns while retaining status counts, then shrink further as needed. Within the Git segment, status counts take precedence over the branch name. Detached HEAD keeps its short hash and sheds an optional tag first. These rules apply to both footer layouts without an extra setting.
 
 All keys below are booleans inside `footerSegments`.
 
@@ -55,7 +57,6 @@ All keys below are booleans inside `footerSegments`.
 | `hostname` | `false` | Short host name (before the first dot) with a server icon |
 | `sessionName` | `false` | Session name, when one is set |
 | `gitBranch` | `true` | Branch name, or `HEAD` and a short commit hash in detached HEAD state |
-| `truncateGitBranch` | `true` | Limit the branch name to 20 characters. Turn off to show the full name when the row has room. |
 | `gitStatus` | `true` | Conflicted, deleted, modified, renamed, staged, untracked, stashed, and ahead/behind counts |
 | `gitCommit` | `false` | Tag pointing at the detached HEAD commit; only used when `gitBranch` is on |
 | `runtime` | `true` | Detected project runtime and its version when available |
@@ -72,8 +73,6 @@ All keys below are booleans inside `footerSegments`.
 The provider/model and working/done timer do not have separate visibility switches; `liveTps` controls only the speed estimate. `extensionSegments` controls visibility, so hidden contributions still receive updates and their lifecycle stays available. It is independent of `extensionStatuses`.
 
 ### Telemetry options
-
-The top-level `footerCwdFormat` setting accepts `"auto"` (default, home-relative with a 30-column cap), `"basename"` (directory name), or `"full"` (absolute path). In both footer layouts the path can shorten when space runs out.
 
 All keys below are booleans inside `telemetry` and default to `true`.
 
@@ -145,7 +144,9 @@ Tab/Shift+Tab 或 ←/→ 切页，↑/↓ 或 Page Up/Page Down 移动，Enter/
 
 ### 底栏选项
 
-顶层配置 `footerCwdFormat` 可设为 `"auto"`（默认，以 `~` 表示主目录，最多 30 列）、`"basename"`（目录名）或 `"full"`（绝对路径）。两种底栏布局都会在空间不足时缩短路径。
+`open-tui.json` 中的顶层配置 `footerCwdFormat` 仅在 JSON 中编辑，设置界面没有对应行。可设为 `"auto"`（默认，空间足够时显示完整的主目录相对路径，变窄时显示目录名）、`"basename"`（始终显示目录名）或 `"full"`（不使用 `~` 的绝对路径，必要时缩短路径组成部分）。三种模式都会在窄行中进一步缩短。
+
+Git 分支在空间足够时完整显示；空间紧张时先缩短到 20 个显示列并保留状态计数，再按需继续缩短。Git 片段内部优先保留状态计数，再保留分支名。分离 HEAD 会保留短哈希，优先收起可选标签。这些规则适用于两种底栏布局，无需额外设置。
 
 下面各键均为 `footerSegments` 内的布尔值。
 
@@ -155,7 +156,6 @@ Tab/Shift+Tab 或 ←/→ 切页，↑/↓ 或 Page Up/Page Down 移动，Enter/
 | `hostname` | `false` | 主机短名称，即第一个点之前的部分，配合服务器图标 |
 | `sessionName` | `false` | 会话名称，仅在已设置名称时显示 |
 | `gitBranch` | `true` | 分支名称；分离 HEAD 时显示 `HEAD` 和短提交哈希 |
-| `truncateGitBranch` | `true` | 分支名最多显示 20 个字符。关闭后，空间足够时显示完整分支名。 |
 | `gitStatus` | `true` | 冲突、删除、修改、重命名、已暂存、未跟踪、stash 和 ahead/behind 数量 |
 | `gitCommit` | `false` | 指向分离 HEAD 提交的标签，仅在 `gitBranch` 开启时使用 |
 | `runtime` | `true` | 检测到的项目运行环境，以及可获取时的版本号 |
@@ -172,8 +172,6 @@ Tab/Shift+Tab 或 ←/→ 切页，↑/↓ 或 Page Up/Page Down 移动，Enter/
 服务商/模型和工作/完成计时器没有独立显示开关，`liveTps` 仅控制速度估算。`extensionSegments` 只控制可见性，隐藏内容仍接收更新，生命周期仍保持可用；它与 `extensionStatuses` 相互独立。
 
 ### 遥测选项
-
-顶层配置 `footerCwdFormat` 可设为 `"auto"`（默认，以 `~` 表示主目录，最多 30 列）、`"basename"`（目录名）或 `"full"`（绝对路径）。两种底栏布局都会在空间不足时缩短路径。
 
 下面各键均为 `telemetry` 内的布尔值，默认全部为 `true`。
 
@@ -225,7 +223,6 @@ The complete default configuration is shared by both language references. Set `s
     "hostname": false,
     "sessionName": false,
     "gitBranch": true,
-    "truncateGitBranch": true,
     "gitStatus": true,
     "gitCommit": false,
     "runtime": true,

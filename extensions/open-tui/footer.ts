@@ -71,23 +71,26 @@ function renderGitSegment(
 	git: GitStatus,
 	glyphs: IconGlyphs,
 	segments: OpenTuiConfig["footerSegments"],
-): string {
-	const parts: string[] = [];
+): PrioritizedSegment | undefined {
+	let identity = "";
+	let compactIdentity = "";
+	const branch = segments.gitBranch ? git.branch : undefined;
+	const branchPrefix = `${theme.fg("mdLink", glyphs.git)} `;
 	if (segments.gitBranch) {
 		if (git.branch) {
-			parts.push(theme.fg("mdLink", glyphs.git));
-			parts.push(theme.fg("mdLink", segments.truncateGitBranch ? truncateBranch(git.branch, 20) : git.branch));
+			identity = branchPrefix + theme.fg("mdLink", git.branch);
+			compactIdentity = branchPrefix + theme.fg("mdLink", truncateBranch(git.branch, 20));
 		} else if (git.commit?.detached) {
-			parts.push(theme.fg("warning", glyphs.git));
-			parts.push(theme.fg("warning", "HEAD"));
+			identity = `${theme.fg("warning", glyphs.git)} ${theme.fg("warning", "HEAD")}`;
 			if (git.commit.oid) {
-				const shortHash = git.commit.oid.slice(0, 7);
-				const tag = git.commit.tag ? ` ${git.commit.tag}` : "";
-				parts.push(theme.fg("dim", `${shortHash}${tag}`));
+				identity += ` ${theme.fg("dim", git.commit.oid.slice(0, 7))}`;
 			}
+			compactIdentity = identity;
+			if (git.commit.oid && git.commit.tag) identity += ` ${theme.fg("dim", git.commit.tag)}`;
 		}
 	}
 
+	let statusContent = "";
 	if (segments.gitStatus) {
 		const statusIcons: string[] = [];
 		// ponytail: always show count — `!1` not `!`, so 1 vs 100 is distinguishable.
@@ -110,13 +113,37 @@ function renderGitSegment(
 			statusIcons.push(theme.fg("warning", `${glyphs.behind}${git.behind}`));
 		}
 
-		const statusBlock = statusIcons.join(" ");
-		if (statusBlock) {
-			parts.push(`${theme.fg("dim", "[")}${statusBlock}${theme.fg("dim", "]")}`);
-		}
+		statusContent = statusIcons.join(" ");
 	}
 
-	return parts.join(" ");
+	const bracket = (content: string) => `${theme.fg("dim", "[")}${content}${theme.fg("dim", "]")}`;
+	const status = statusContent ? bracket(statusContent) : "";
+	const combine = (label: string) => [label, status].filter(Boolean).join(" ");
+	const text = combine(identity);
+	if (!text) return undefined;
+	return {
+		text,
+		compactText: combine(compactIdentity),
+		priority: 1,
+		truncate: (current, maxWidth, ellipsis) => {
+			const budget = Math.min(maxWidth, visibleWidth(current));
+			if (budget <= visibleWidth(ellipsis)) return "";
+			if (visibleWidth(status) > budget) {
+				return bracket(truncateToWidth(statusContent, budget - 2, ellipsis));
+			}
+			const identityBudget = budget - visibleWidth(status) - (status ? 1 : 0);
+			if (visibleWidth(compactIdentity) <= identityBudget) return combine(compactIdentity);
+			if (branch) {
+				const branchBudget = identityBudget - visibleWidth(branchPrefix);
+				if (branchBudget > visibleWidth(ellipsis)) {
+					return combine(branchPrefix + theme.fg("mdLink", truncateBranch(branch, branchBudget)));
+				}
+			}
+			// Detached HEAD and its hash stay together when status needs the space.
+			if (status) return status;
+			return truncateToWidth(branch ? compactIdentity : theme.fg("warning", `${glyphs.git} HEAD`), budget, ellipsis);
+		},
+	};
 }
 
 function renderRuntimeSegment(
@@ -267,18 +294,29 @@ export interface FooterHandle {
 	cleanup(): void;
 }
 
-function fitInlineSegments(
-	parts: readonly PrioritizedSegment[],
+function fitRowSides(
+	left: readonly PrioritizedSegment[],
+	right: readonly PrioritizedSegment[],
 	width: number,
 	theme: Theme,
-): string {
-	const separator = theme.fg("dim", " · ");
-	const separatorReserve = Math.max(0, parts.length - 1) * Math.max(0, visibleWidth(separator) - 1);
-	return fitSegmentsByPriority(
-		parts,
-		Math.max(0, width - separatorReserve),
-		theme.fg("dim", "..."),
-	).filter(Boolean).join(separator);
+	leftSeparator: string,
+	rightSeparator: string,
+	compactOrder: "input" | "priority",
+): InlineFooterLine {
+	const fitted = fitSegmentsByPriority([...left, ...right], width, theme.fg("dim", "..."), {
+		compactOrder,
+		gapWidth: (previous, next) => {
+			if (previous < left.length && next >= left.length) return 1;
+			return visibleWidth(next < left.length ? leftSeparator : rightSeparator);
+		},
+	});
+	// Truncation can remove a trailing reset; keep styles inside their own segment.
+	const join = (parts: string[], separator: string) => parts.filter(Boolean)
+		.map((part) => hasAnsiStyles(part) ? `${part}${ANSI_RESET}` : part).join(separator);
+	return {
+		left: join(fitted.slice(0, left.length), leftSeparator),
+		right: join(fitted.slice(left.length), rightSeparator),
+	};
 }
 
 type FooterSide = "left" | "right";
@@ -338,20 +376,7 @@ function fitContributedRow(
 
 	const leftSeparator = row === 1 && mode === "plain" ? " " : theme.fg("dim", " · ");
 	const rightSeparator = row === 1 ? leftSeparator : theme.fg("dim", " | ");
-	const fitted = fitSegmentsByPriority([...left, ...right], width, theme.fg("dim", "..."), {
-		compactOrder: "priority",
-		gapWidth: (previous, next) => {
-			if (previous < left.length && next >= left.length) return 1;
-			return visibleWidth(next < left.length ? leftSeparator : rightSeparator);
-		},
-	});
-	// Truncation can remove an input's trailing reset; terminate each surviving style.
-	const join = (parts: string[], separator: string) => parts.filter(Boolean)
-		.map((part) => `${part}${ANSI_RESET}`).join(separator);
-	return {
-		left: join(fitted.slice(0, left.length), leftSeparator),
-		right: join(fitted.slice(left.length), rightSeparator),
-	};
+	return fitRowSides(left, right, width, theme, leftSeparator, rightSeparator, "priority");
 }
 
 function alignContributedRow(line: InlineFooterLine, width: number, theme: Theme): string {
@@ -405,21 +430,22 @@ function renderFooterContent(
 		const cwd = ctx.sessionManager.getCwd();
 		const autoPath = formatCwd(cwd);
 		const basename = basenamePath(config.footerCwdFormat === "auto" ? autoPath : cwd);
-		let displayPath = basename;
-		if (config.footerCwdFormat === "auto") displayPath = truncatePath(autoPath, maxCwd);
-		if (config.footerCwdFormat === "full") displayPath = cwd;
+		const full = config.footerCwdFormat === "full";
+		const displayPath = full ? cwd : config.footerCwdFormat === "auto" ? autoPath : basename;
+		const compactPath = full ? truncatePath(cwd, maxCwd) : truncateToWidth(basename, maxCwd, "...");
 		const cwdPrefix = `${theme.fg("mdLink", glyphs.cwd)} `;
 		const accent = (text: string) => theme.fg("accent", text);
 		leftParts.push({
 			text: `${cwdPrefix}${accent(displayPath)}`,
-			compactText: `${cwdPrefix}${accent(config.footerCwdFormat === "auto" ? truncatePath(basename, maxCwd) : basename)}`,
+			compactText: `${cwdPrefix}${accent(compactPath)}`,
 			priority: 4,
-			truncate: (_text, maxWidth, ellipsis) => {
-				const pathWidth = maxWidth - visibleWidth(cwdPrefix);
+			truncate: (current, maxWidth, ellipsis) => {
+				const budget = Math.min(maxWidth, visibleWidth(current));
+				const pathWidth = budget - visibleWidth(cwdPrefix);
 				if (pathWidth <= visibleWidth(ellipsis)) {
-					return truncateToWidth(`${cwdPrefix}${accent(basename)}`, maxWidth, ellipsis);
+					return truncateToWidth(`${cwdPrefix}${accent(full ? cwd : basename)}`, budget, ellipsis);
 				}
-				return `${cwdPrefix}${accent(truncatePath(basename, pathWidth))}`;
+				return `${cwdPrefix}${accent(full ? truncatePath(cwd, pathWidth) : truncateToWidth(basename, pathWidth, "..."))}`;
 			},
 		});
 		inlineTopRightParts.push(leftParts.at(-1)!);
@@ -450,9 +476,9 @@ function renderFooterContent(
 	}
 	const gitSeg = renderGitSegment(theme, state.git, glyphs, segments);
 	if (gitSeg) {
-		leftParts.push({ text: gitSeg, priority: 1 });
-		inlineTopLeftParts.push(leftParts.at(-1)!);
-		builtins.git = leftParts.at(-1)!;
+		leftParts.push(gitSeg);
+		inlineTopLeftParts.push(gitSeg);
+		builtins.git = gitSeg;
 	}
 	if (segments.runtime) {
 		const runtimeSeg = renderRuntimeSegment(theme, state.runtime, config.icons.mode, segments.nerdIconSpacing);
@@ -499,17 +525,15 @@ function renderFooterContent(
 	const fitted = fitSegmentsByPriority(allParts, width, theme.fg("dim", "..."));
 	const fittedContext = contextText ? fitted.pop() ?? "" : "";
 	const contributedTop = fitContributedRow(1, "plain", builtins, contributions, width, theme);
-	const line1 = contributedTop
-		? alignContributedRow(contributedTop, width, theme)
-		: alignRight(fitted.filter(Boolean).join(" "), fittedContext, width, theme);
+	const plainLeft = fitted.filter(Boolean).join(" ");
+	// With no right block, an exactly fitted status must not lose its closing bracket.
+	const line1 = contributedTop ? alignContributedRow(contributedTop, width, theme)
+		: fittedContext ? alignRight(plainLeft, fittedContext, width, theme)
+			: plainLeft + " ".repeat(Math.max(0, width - visibleWidth(plainLeft)));
 
-	const inlineLeftBudget = Math.floor(width * 0.45);
-	const inlineTopLeft = fitInlineSegments(inlineTopLeftParts, inlineLeftBudget, theme);
-	const inlineRightBudget = Math.max(0, width - visibleWidth(inlineTopLeft) - (inlineTopLeft ? 1 : 0));
-	const inlineTop: InlineFooterLine = fitContributedRow(1, "inline", builtins, contributions, width, theme) ?? {
-		left: inlineTopLeft,
-		right: fitInlineSegments(inlineTopRightParts, inlineRightBudget, theme),
-	};
+	const inlineSeparator = theme.fg("dim", " · ");
+	const inlineTop = fitContributedRow(1, "inline", builtins, contributions, width, theme)
+		?? fitRowSides(inlineTopLeftParts, inlineTopRightParts, width, theme, inlineSeparator, inlineSeparator, "input");
 
 	const modelParts: string[] = [];
 	modelParts.push(theme.fg("mdLink", glyphs.model));

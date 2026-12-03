@@ -69,7 +69,7 @@ Selecting **Tool view: Compact** reveals **Compact extension tools** as a child 
 
 The header provides model and project context with command hints. The two main footer rows keep location, Git state, runtime, a working/done timer, context usage, model details, tokens, and cost visible as space allows. Fields can be toggled individually; the layout shortens or hides lower-priority information in narrow terminals.
 
-Under **Footer → Location**, choose **CWD format** to display the directory name, the full path, or the automatic abbreviation. Under **Footer → Git**, turn off **Limit branch to 20 characters** to show the full name when space allows.
+Both footer layouts show the full home-relative working directory and Git branch when space allows. As the row fills, paths compact to the directory name and branches shorten before lower-priority fields are dropped. Git status counts take precedence over the branch name within the Git segment. For a fixed directory-name or absolute-path preference, set the JSON-only `footerCwdFormat` option in the [configuration reference](docs/configuration.md#footer-options).
 
 Git status refreshes after tool execution, including commits on the current branch. Rapid tool activity is combined into periodic refreshes, with any pending refresh expedited when the agent run ends.
 
