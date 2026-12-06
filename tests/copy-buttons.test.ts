@@ -101,6 +101,30 @@ test("keeps regions across cached renders and restores prototypes on cleanup", (
 	assert.equal(Object.prototype.hasOwnProperty.call(Markdown.prototype, "handleMouse"), false);
 });
 
+test("highlights a finished code block once across width changes", () => {
+	const highlighted: string[] = [];
+	const countingTheme = new Proxy({}, {
+		get: (_target, key) => (key === "highlightCode"
+			? (code: string) => { highlighted.push(code); return code.split("\n").map(identity); }
+			: key === "codeBlockIndent" ? undefined : identity),
+	}) as MarkdownTheme;
+	const ctx: MarkdownTransformContext = { messageType: "assistant", isStreaming: false, availableWidth: 0 };
+	const copy = setup();
+	try {
+		const component = new Markdown(md, 0, 0, countingTheme, undefined, { transform: (text) => markCopyScope(text, ctx) });
+		component.render(30);
+		// A resize re-renders the block; pi-tui's per-block cache must keep the highlighter out of it.
+		component.render(40);
+		component.render(30);
+		assert.equal(highlighted.length, 1, "a width change must not re-highlight a finished block");
+		component.setText(`${md}\n\`\`\`ts\nconst b = 2;\n\`\`\`\n`);
+		component.render(30);
+		assert.ok(highlighted.includes("const b = 2;"), "new code is still highlighted");
+	} finally {
+		copy.cleanup();
+	}
+});
+
 test("labels the last row of a user message inside the bubble", () => {
 	initTheme();
 	const copy = setup();

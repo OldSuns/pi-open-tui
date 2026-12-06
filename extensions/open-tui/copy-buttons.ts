@@ -68,6 +68,8 @@ interface AltScreenInternals {
 interface MarkdownInternals {
 	text?: unknown;
 	theme: MarkdownTheme;
+	/** pi-tui's per-block highlight cache, set only while `renderBlock` runs; shared with Pi's own code blocks. */
+	blockHighlightedCode?: Map<string, string[]>;
 	invalidate(): void;
 	render(width: number): readonly string[];
 	renderToken(token: Token, width: number, nextTokenType?: string, styleContext?: unknown): string[];
@@ -124,9 +126,18 @@ export function renderFramedCode(
 	label: string | undefined,
 	border: (text: string) => string = theme.codeBlockBorder,
 	marker = "",
+	highlightCache?: Map<string, string[]>,
 ): string[] {
 	const inner = width - 4;
-	const highlighted = theme.highlightCode?.(code, lang) ?? code.split("\n").map((line) => theme.codeBlock(line));
+	// pi-tui keeps highlighted code per block, so a width change or an invalidation re-wraps a block
+	// without highlighting it again. Reuse that cache (same key as pi-tui) instead of paying for the
+	// whole highlighter on every frame that re-renders a finished code block.
+	const cacheKey = `${lang ?? ""}\0${code}`;
+	let highlighted = highlightCache?.get(cacheKey);
+	if (!highlighted) {
+		highlighted = theme.highlightCode?.(code, lang) ?? code.split("\n").map((line) => theme.codeBlock(line));
+		highlightCache?.set(cacheKey, highlighted);
+	}
 	const rows = highlighted.flatMap((line) => {
 		const wrapped = wrapTextWithAnsi(line, inner);
 		return wrapped.length > 0 ? wrapped : [""];
@@ -334,7 +345,7 @@ export function installCopyButtons(options: {
 			if (scope.frame && width >= MIN_FRAME_WIDTH) {
 				const theme = options.getTheme();
 				lines = renderFramedCode(this.theme, token.text, token.lang, width, showLabel ? label() : undefined,
-					(text) => theme.fg("borderMuted", text), marker);
+					(text) => theme.fg("borderMuted", text), marker, this.blockHighlightedCode);
 				// Same spacing rule as Pi's own code-block rendering.
 				if (nextTokenType && nextTokenType !== "space") lines.push("");
 			} else {
