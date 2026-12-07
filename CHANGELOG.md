@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.10] - 2026-12-08
+
+### Changed
+
+- Cache footer context usage across renders per session, leaf, and non-virtual model instead of rebuilding session projections on every frame (#112).
+
+### Fixed
+
+- Reuse `pi-tui`'s per-block syntax highlight cache when rendering framed code blocks with Copy buttons, avoiding repeated re-highlighting on re-renders (#113).
+- Skip thinking-peek label updates when the Open TUI editor is disabled or not mounted, preventing errors in hosts that stub `setEditorComponent` (#115).
+
 ## [0.4.9] - 2026-12-03
 
 ### Added
