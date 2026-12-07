@@ -59,7 +59,7 @@ function isHiddenThinkingLabelComponent(value: object): value is HiddenThinkingL
 }
 
 /** Ponytail until Pi exposes a per-message hidden-thinking label API. */
-function findLatestHiddenThinkingLabel(tui: TUI): HiddenThinkingLabelComponent {
+function findLatestHiddenThinkingLabel(tui: TUI): HiddenThinkingLabelComponent | undefined {
 	const pending: unknown[] = [tui];
 	const visited = new Set<object>();
 	let latest: HiddenThinkingLabelComponent | undefined;
@@ -72,7 +72,6 @@ function findLatestHiddenThinkingLabel(tui: TUI): HiddenThinkingLabelComponent {
 		if (!Array.isArray(children)) continue;
 		for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
 	}
-	if (!latest) throw new Error("Unable to find the active hidden-thinking component");
 	return latest;
 }
 
@@ -526,10 +525,6 @@ export function installEditor(
 	let hiddenThinkingTarget: HiddenThinkingLabelComponent | undefined;
 	let restoreHiddenThinkingRender: (() => void) | undefined;
 	let buildHiddenThinkingLabel: ((width: number) => string) | undefined;
-	const getActiveTui = (): TUI => {
-		if (!activeTui) throw new Error("Open TUI editor is not mounted");
-		return activeTui;
-	};
 	const resetHiddenThinkingTarget = (): void => {
 		restoreHiddenThinkingRender?.();
 		restoreHiddenThinkingRender = undefined;
@@ -561,11 +556,6 @@ export function installEditor(
 			if (target.render === patched) target.render = originalRender;
 		};
 	};
-	// Only the fullscreen renderer clears and rewrites the whole screen on a forced render.
-	const restoreStderr = repaintAfterStreamWrites(() => {
-		if (activeTui?.mode === "fullscreen") activeTui.requestRender(true);
-	});
-
 	const ui = ctx.ui;
 	const originalSetEditor = ui.setEditorComponent;
 	const originalGetEditor = ui.getEditorComponent;
@@ -574,6 +564,7 @@ export function installEditor(
 	let mountedFactory: EditorFactory | undefined;
 	let mountedRender: EditorComponent["render"] | undefined;
 	let restoreEditorMount: (() => void) | undefined;
+	let restoreStderr: (() => void) | undefined;
 	const releaseEditor = (): void => {
 		if (activeEditor) DECORATIONS.get(activeEditor)?.cleanup();
 		activeEditor = undefined;
@@ -586,6 +577,10 @@ export function installEditor(
 	const mountEditor = (tui: TUI, editor: EditorComponent): void => {
 		releaseEditor();
 		activeTui = tui;
+		// Only the fullscreen renderer clears and rewrites the whole screen on a forced render.
+		restoreStderr ??= repaintAfterStreamWrites(() => {
+			if (activeTui?.mode === "fullscreen") activeTui.requestRender(true);
+		});
 		mountedEditor = editor;
 		mountedFactory = originalGetEditor.call(ui);
 		resetHiddenThinkingTarget();
@@ -675,14 +670,17 @@ export function installEditor(
 	return {
 		isFramed: () => enabled && activeEditor !== undefined,
 		/** `build` receives the hidden-thinking text width and runs again whenever that width changes. */
-		setLatestHiddenThinkingLabel(build: (width: number) => string): void {
-			const tui = getActiveTui();
+		setLatestHiddenThinkingLabel(build: (width: number) => string): boolean {
+			if (!enabled || !activeTui) return false;
 			if (!hiddenThinkingTarget) {
-				hiddenThinkingTarget = findLatestHiddenThinkingLabel(tui);
+				const target = findLatestHiddenThinkingLabel(activeTui);
+				if (!target) return false;
+				hiddenThinkingTarget = target;
 				patchHiddenThinkingRender(hiddenThinkingTarget);
 			}
 			buildHiddenThinkingLabel = build;
-			tui.requestRender();
+			activeTui.requestRender();
+			return true;
 		},
 		resetHiddenThinkingLabelTarget: resetHiddenThinkingTarget,
 		getTui: (): TUI | undefined => activeTui,
@@ -695,13 +693,14 @@ export function installEditor(
 			enabled = false;
 			restoreEditorMount?.();
 			releaseEditor();
-			restoreStderr();
+			restoreStderr?.();
+			restoreStderr = undefined;
 			resetHiddenThinkingTarget();
 			// 只恢复自己的代理；后来捕获的代理会在停用后透传到原接口。
 			if (ui.setEditorComponent === setEditor) ui.setEditorComponent = originalSetEditor;
 			if (ui.getEditorComponent === getEditor) ui.getEditorComponent = originalGetEditor;
 			const current = originalGetEditor.call(ui);
-			if (current === factory || current === mountedFactory) {
+			if (current === factory || (mountedEditor !== undefined && current === mountedFactory)) {
 				try {
 					originalSetEditor.call(ui, current === factory ? inheritedFactory : current);
 				} catch {
