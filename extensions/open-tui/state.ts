@@ -69,8 +69,49 @@ export function getUsageTotals(ctx: ExtensionContext): UsageTotals {
 	return totals;
 }
 
+let contextUsageCache: {
+	sessionManager: ExtensionContext["sessionManager"];
+	sessionId: string;
+	leafId: string | null;
+	model: ExtensionContext["model"];
+	contextWindow: number | undefined;
+	usage: ContextUsage;
+} | undefined;
+
+/** Drops the usage totals and the context usage cache; call it on message completion, compaction, tree changes, session start and shutdown. */
 export function invalidateUsageCache(): void {
 	usageCache = undefined;
+	contextUsageCache = undefined;
+}
+
+export type ContextUsage = ReturnType<ExtensionContext["getContextUsage"]>;
+const VIRTUAL_MODEL_API = "pi-virtual";
+
+// Pi renders the footer on every frame, and ctx.getContextUsage() rebuilds the session projection
+// and branch on every call. The projection only changes when the session leaf moves (every append),
+// on compaction and tree navigation, or when the model changes, so cache it the way Pi's own footer
+// does and drop it from invalidateUsageCache(). Virtual models are not cached across frames: Pi may
+// refresh the routed physical model catalog while idle, which changes the context window without
+// touching the session or ctx.model. The footer looks them up once per render instead.
+export function getContextUsageCached(ctx: ExtensionContext): ContextUsage {
+	const { sessionManager } = ctx;
+	const model = ctx.model;
+	if (model?.api === VIRTUAL_MODEL_API) return ctx.getContextUsage();
+	const sessionId = sessionManager.getSessionId();
+	const leafId = sessionManager.getLeafId();
+	const contextWindow = model?.contextWindow;
+	const cached = contextUsageCache;
+	if (cached &&
+		cached.sessionManager === sessionManager &&
+		cached.sessionId === sessionId &&
+		cached.leafId === leafId &&
+		cached.model === model &&
+		cached.contextWindow === contextWindow) {
+		return cached.usage;
+	}
+	const usage = ctx.getContextUsage();
+	contextUsageCache = { sessionManager, sessionId, leafId, model, contextWindow, usage };
+	return usage;
 }
 
 export function createInitialState(): FooterState {

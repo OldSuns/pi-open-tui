@@ -27,7 +27,7 @@ import {
 	type PrioritizedSegment,
 } from "./utils.ts";
 import type { FooterState, ModelMeta, UsageTotals } from "./state.ts";
-import { getUsageTotals } from "./state.ts";
+import { getContextUsageCached, getUsageTotals, type ContextUsage } from "./state.ts";
 
 export function shortHostname(hostname: string): string {
 	return hostname.split(".")[0] ?? "";
@@ -57,8 +57,7 @@ function renderBar(theme: Theme, pct: number, barWidth: number, ascii: boolean):
 }
 
 /** Compact context form: percentage only, no bar, token counts, or icon when the bar is off. */
-function renderContextCompact(theme: Theme, ctx: ExtensionContext, glyphs: IconGlyphs, showBar: boolean): string {
-	const contextUsage = ctx.getContextUsage();
+function renderContextCompact(theme: Theme, ctx: ExtensionContext, contextUsage: ContextUsage, glyphs: IconGlyphs, showBar: boolean): string {
 	const contextWindow = contextUsage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
 	if (contextWindow <= 0) return "";
 	const contextPct = contextUsage?.percent ?? 0;
@@ -173,12 +172,12 @@ function renderTimerSegment(theme: Theme, state: FooterState, glyphs: IconGlyphs
 function renderContextBar(
 	theme: Theme,
 	ctx: ExtensionContext,
+	contextUsage: ContextUsage,
 	width: number,
 	glyphs: IconGlyphs,
 	iconMode: OpenTuiConfig["icons"]["mode"],
 	showBar: boolean,
 ): string {
-	const contextUsage = ctx.getContextUsage();
 	const contextWindow = contextUsage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
 	const contextTokens = contextUsage?.tokens ?? 0;
 	const contextPct = contextUsage?.percent ?? 0;
@@ -507,8 +506,10 @@ function renderFooterContent(
 	let contextText = "";
 	let contextCompact: string | undefined;
 	if (segments.context) {
-		contextText = renderContextBar(theme, ctx, width, glyphs, config.icons.mode, segments.contextBar);
-		const compact = renderContextCompact(theme, ctx, glyphs, segments.contextBar);
+		// One lookup per render (cached across frames for physical models, see getContextUsageCached).
+		const contextUsage = getContextUsageCached(ctx);
+		contextText = renderContextBar(theme, ctx, contextUsage, width, glyphs, config.icons.mode, segments.contextBar);
+		const compact = renderContextCompact(theme, ctx, contextUsage, glyphs, segments.contextBar);
 		if (compact && visibleWidth(compact) < visibleWidth(contextText)) {
 			contextCompact = compact;
 		}

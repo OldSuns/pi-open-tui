@@ -477,6 +477,9 @@ function footerFixture(options: {
 	sessionName?: string | null;
 	mode?: "nerd" | "ascii";
 	contextTokens?: number;
+	onContextUsage?: () => void;
+	sessionId?: string;
+	contextWindow?: number;
 	entries?: Array<{ id: string }>;
 	effort?: string;
 	state?: Partial<FooterState>;
@@ -494,11 +497,16 @@ function footerFixture(options: {
 		},
 		sessionManager: {
 			getCwd: options.cwd ?? (() => "/work/project"),
+			getSessionId: () => options.sessionId ?? "session",
 			getLeafId: () => options.entries?.at(-1)?.id ?? null,
 			getEntries: () => options.entries ?? [],
 			getSessionName: () => options.sessionName,
 		},
-		getContextUsage: () => ({ tokens: options.contextTokens ?? 0, contextWindow: 1_000, percent: (options.contextTokens ?? 0) / 10 }),
+		getContextUsage: () => {
+			options.onContextUsage?.();
+			const contextWindow = options.contextWindow ?? ctx.model?.contextWindow ?? 1_000;
+			return { tokens: options.contextTokens ?? 0, contextWindow, percent: ((options.contextTokens ?? 0) / contextWindow) * 100 };
+		},
 	} as unknown as ExtensionContext;
 	const config = structuredClone(DEFAULT_CONFIG);
 	config.icons.mode = options.mode ?? "ascii";
@@ -526,7 +534,7 @@ function footerFixture(options: {
 		options.theme ?? theme,
 		footerData,
 	) as Component;
-	return { component, config, state, handle };
+	return { component, config, state, handle, ctx };
 }
 
 function thinkingTheme(includeMax = true): Theme {
@@ -825,6 +833,76 @@ test("hides the context bar while keeping percentage and token usage", () => {
 	assert.match(narrow, /25\.0%/);
 	assert.ok(!narrow.includes("250/1.0k"), narrow);
 	assert.ok(!narrow.includes("#"), `icon should stay hidden\n${narrow}`);
+});
+
+test("footer renders reuse context usage until the session leaf or model changes", (t) => {
+	const entries = [{ id: "a" }, { id: "b" }];
+	let reads = 0;
+	const fixture = {
+		entries,
+		contextTokens: 250,
+		onContextUsage: () => { reads++; },
+		sessionId: "session-1",
+		contextWindow: undefined as number | undefined,
+	};
+	const { component, ctx } = footerFixture(fixture);
+	const physicalModel = ctx.model;
+	t.after(() => invalidateUsageCache());
+
+	const first = component.render(120);
+	for (let i = 0; i < 50; i++) component.render(120);
+	assert.equal(reads, 1, "an unchanged session must not rescan context usage on every frame");
+	assert.deepEqual(component.render(120), first);
+
+	// A new leaf entry (append or branch navigation) refreshes, and so does moving back.
+	entries.push({ id: "c" });
+	component.render(120);
+	assert.equal(reads, 2, "a new leaf entry must refresh context usage");
+	entries.pop();
+	component.render(120);
+	assert.equal(reads, 3, "returning to the previous leaf must refresh context usage");
+	assert.deepEqual(component.render(120), first);
+
+	// A new session on the same session manager refreshes.
+	fixture.sessionId = "session-2";
+	component.render(120);
+	assert.equal(reads, 4, "a new session must refresh context usage");
+
+	// A model with another context window refreshes and changes the percentage.
+	ctx.model = Object.assign({}, physicalModel, { contextWindow: 2_000 });
+	const switched = component.render(120);
+	assert.equal(reads, 5, "a model switch must refresh context usage");
+	assert.match(switched[0]!, /12\.5% · 250\/2\.0k/);
+	ctx.model = physicalModel;
+	assert.deepEqual(component.render(120), first);
+	assert.equal(reads, 6);
+
+	// Virtual models are looked up once per render and never cached across frames: Pi may refresh the
+	// routed physical model catalog while idle without touching the session or ctx.model.
+	ctx.model = Object.assign({}, physicalModel, { api: "pi-virtual" });
+	fixture.contextWindow = 4_000;
+	const virtual = component.render(120);
+	assert.equal(reads, 7, "a virtual model must be looked up on its first render");
+	assert.match(virtual[0]!, /6\.3% · 250\/4\.0k/);
+	fixture.contextWindow = 8_000;
+	assert.match(component.render(120)[0]!, /3\.1% · 250\/8\.0k/, "a catalog refresh must reach the footer while idle");
+	assert.equal(reads, 8, "a virtual model must not be cached across frames");
+	component.render(120);
+	assert.equal(reads, 9, "a virtual model needs exactly one lookup per render");
+	ctx.model = physicalModel;
+	assert.deepEqual(component.render(120), first);
+	assert.equal(reads, 9, "the physical model cache entry survives a virtual model");
+
+	// Another session manager is a different cache entry even with the same leaf.
+	const { sessionManager } = ctx;
+	ctx.sessionManager = { ...sessionManager } as typeof sessionManager;
+	component.render(120);
+	assert.equal(reads, 10, "switching sessions must refresh context usage");
+
+	// The lifecycle invalidation used for usage totals also drops the context usage cache.
+	invalidateUsageCache();
+	component.render(120);
+	assert.equal(reads, 11, "lifecycle invalidation must refresh context usage");
 });
 
 test("provides inline footer content without duplicating native rows", () => {
