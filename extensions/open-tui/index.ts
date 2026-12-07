@@ -252,6 +252,7 @@ export default function (pi: ExtensionAPI) {
 		gitRefresher.reset();
 		stopWorkingTimer();
 		footerSegments.deactivate();
+		invalidateUsageCache();
 		if (active) {
 			uninstallUi(ctx);
 		}
