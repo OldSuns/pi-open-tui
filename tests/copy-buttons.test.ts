@@ -101,7 +101,7 @@ test("keeps regions across cached renders and restores prototypes on cleanup", (
 	assert.equal(Object.prototype.hasOwnProperty.call(Markdown.prototype, "handleMouse"), false);
 });
 
-test("highlights a finished code block once across width changes", () => {
+test("reuses code highlighting across width changes and refreshes it after invalidation", () => {
 	const highlighted: string[] = [];
 	const countingTheme = new Proxy({}, {
 		get: (_target, key) => (key === "highlightCode"
@@ -117,9 +117,94 @@ test("highlights a finished code block once across width changes", () => {
 		component.render(40);
 		component.render(30);
 		assert.equal(highlighted.length, 1, "a width change must not re-highlight a finished block");
+		component.invalidate();
+		component.render(30);
+		assert.equal(highlighted.length, 2, "invalidation must re-highlight the block");
 		component.setText(`${md}\n\`\`\`ts\nconst b = 2;\n\`\`\`\n`);
 		component.render(30);
 		assert.ok(highlighted.includes("const b = 2;"), "new code is still highlighted");
+	} finally {
+		copy.cleanup();
+	}
+});
+
+test("keeps different and empty code languages separate within a shared block cache", () => {
+	const highlighted: (string | undefined)[] = [];
+	const languageTheme = new Proxy({}, {
+		get: (_target, key) => (key === "highlightCode"
+			? (code: string, lang?: string) => { highlighted.push(lang); return [`${lang || "plain"}: ${code}`]; }
+			: key === "codeBlockIndent" ? undefined : identity),
+	}) as MarkdownTheme;
+	// All fences belong to one blockquote and therefore share Pi's highlight cache.
+	const source = ["ts", "js", "", "ts"].map((lang) => `> \`\`\`${lang}\n> value\n> \`\`\``).join("\n>\n");
+	const ctx: MarkdownTransformContext = { messageType: "assistant", isStreaming: false, availableWidth: 0 };
+	const copy = setup();
+	try {
+		const component = new Markdown(source, 0, 0, languageTheme, undefined, { transform: (text) => markCopyScope(text, ctx) });
+		for (const width of [30, 40, 30]) {
+			const lines = component.render(width);
+			for (const lang of ["ts", "js", "plain"]) {
+				assert.equal(lines.filter((line) => line.includes(`${lang}: value`)).length, lang === "ts" ? 2 : 1);
+			}
+		}
+		assert.deepEqual(highlighted, ["ts", "js", ""]);
+	} finally {
+		copy.cleanup();
+	}
+});
+
+test("fallback code colors stay current without reading or polluting the native highlight cache", () => {
+	let color = 31;
+	let highlightCode: MarkdownTheme["highlightCode"];
+	let highlighted = 0;
+	const changingTheme = new Proxy({}, {
+		get: (_target, key) => (key === "highlightCode" ? highlightCode
+			: key === "codeBlock" ? (line: string) => `\x1b[${color}m${line}\x1b[0m`
+				: key === "codeBlockIndent" ? undefined : identity),
+	}) as MarkdownTheme;
+	const ctx: MarkdownTransformContext = { messageType: "assistant", isStreaming: false, availableWidth: 0 };
+	const copy = setup();
+	try {
+		const component = new Markdown(md, 0, 0, changingTheme, undefined, { transform: (text) => markCopyScope(text, ctx) });
+		assert.ok(component.render(30).some((line) => line.includes("\x1b[31mconst a = 1;\x1b[0m")));
+		color = 34;
+		assert.ok(component.render(40).some((line) => line.includes("\x1b[34mconst a = 1;\x1b[0m")));
+		highlightCode = (code) => { highlighted++; return [`\x1b[32m${code}\x1b[0m`]; };
+		// Narrow rendering uses Pi's native fences and must not reuse the fallback colors.
+		assert.ok(component.render(7).some((line) => line.includes("\x1b[32m")));
+		assert.equal(highlighted, 1, "fallback rendering must leave the native highlight cache empty");
+		highlightCode = undefined;
+		assert.ok(component.render(30).some((line) => line.includes("\x1b[34mconst a = 1;\x1b[0m")),
+			"fallback rendering must ignore previously cached syntax colors");
+	} finally {
+		copy.cleanup();
+	}
+});
+
+test("renders safely without reusing invalid highlight caches or overwriting their entries", () => {
+	const cacheKey = "ts\0const a = 1;";
+	const invalidValues = ["cached text", { lines: ["cached text"] }, ["cached text", 42], null, false, 0];
+	const caches = [undefined, {}, ...invalidValues.map((value) => new Map([[cacheKey, value]]))];
+	const copy = setup();
+	try {
+		for (const cache of caches) {
+			const cached = cache instanceof Map ? cache.get(cacheKey) : undefined;
+			let highlighted = 0;
+			const countingTheme = new Proxy({}, {
+				get: (_target, key) => (key === "highlightCode"
+					? (code: string) => { highlighted++; return code.split("\n"); }
+					: key === "codeBlockIndent" ? undefined : identity),
+			}) as MarkdownTheme;
+			const ctx: MarkdownTransformContext = { messageType: "assistant", isStreaming: false, availableWidth: 0 };
+			const component = new Markdown(md, 0, 0, countingTheme, undefined, { transform: (text) => markCopyScope(text, ctx) });
+			// Keep the simulated field value even when Pi assigns its current block's Map.
+			Object.defineProperty(component, "blockHighlightedCode", { get: () => cache, set: () => {}, configurable: true });
+			for (const width of [30, 40, 30]) {
+				assert.ok(component.render(width).some((line) => line.includes("│ const a = 1;")));
+				if (cache instanceof Map) assert.strictEqual(cache.get(cacheKey), cached, "external cache entries must stay intact");
+			}
+			assert.equal(highlighted, 3, "uncached rendering must still highlight on every width change");
+		}
 	} finally {
 		copy.cleanup();
 	}
