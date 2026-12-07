@@ -68,6 +68,8 @@ interface AltScreenInternals {
 interface MarkdownInternals {
 	text?: unknown;
 	theme: MarkdownTheme;
+	/** pi-tui's per-block highlight cache, set only while `renderBlock` runs; shared with Pi's own code blocks. */
+	blockHighlightedCode?: unknown;
 	invalidate(): void;
 	render(width: number): readonly string[];
 	renderToken(token: Token, width: number, nextTokenType?: string, styleContext?: unknown): string[];
@@ -124,9 +126,24 @@ export function renderFramedCode(
 	label: string | undefined,
 	border: (text: string) => string = theme.codeBlockBorder,
 	marker = "",
+	highlightCache?: Map<string, string[]>,
 ): string[] {
 	const inner = width - 4;
-	const highlighted = theme.highlightCode?.(code, lang) ?? code.split("\n").map((line) => theme.codeBlock(line));
+	// Reuse pi-tui's per-block highlighting across width changes and block reordering.
+	// invalidate() discards the block cache so theme changes are highlighted again.
+	let highlighted: string[];
+	if (theme.highlightCode) {
+		const cacheKey = `${lang ?? ""}\0${code}`;
+		const cached = highlightCache?.get(cacheKey);
+		if (Array.isArray(cached) && cached.every((line): line is string => typeof line === "string")) {
+			highlighted = cached;
+		} else {
+			highlighted = theme.highlightCode(code, lang);
+			if (cached === undefined) highlightCache?.set(cacheKey, highlighted);
+		}
+	} else {
+		highlighted = code.split("\n").map((line) => theme.codeBlock(line));
+	}
 	const rows = highlighted.flatMap((line) => {
 		const wrapped = wrapTextWithAnsi(line, inner);
 		return wrapped.length > 0 ? wrapped : [""];
@@ -333,8 +350,9 @@ export function installCopyButtons(options: {
 			let lines: string[];
 			if (scope.frame && width >= MIN_FRAME_WIDTH) {
 				const theme = options.getTheme();
+				const highlightCache = this.blockHighlightedCode instanceof Map ? this.blockHighlightedCode : undefined;
 				lines = renderFramedCode(this.theme, token.text, token.lang, width, showLabel ? label() : undefined,
-					(text) => theme.fg("borderMuted", text), marker);
+					(text) => theme.fg("borderMuted", text), marker, highlightCache);
 				// Same spacing rule as Pi's own code-block rendering.
 				if (nextTokenType && nextTokenType !== "space") lines.push("");
 			} else {
