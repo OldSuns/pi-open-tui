@@ -83,8 +83,9 @@ export default function (pi: ExtensionAPI) {
 		const frame = peekFrame;
 		const glyphs = resolveGlyphs(config.icons.mode);
 		const lines = config.thinkingPeek.lines;
-		editor.setLatestHiddenThinkingLabel((width) => buildPeekLabel(snapshot, frame, glyphs, width, lines));
-		peekLabelActive = true;
+		if (editor.setLatestHiddenThinkingLabel((width) => buildPeekLabel(snapshot, frame, glyphs, width, lines))) {
+			peekLabelActive = true;
+		}
 	};
 
 	const clearPeekLabel = (ctx?: ExtensionContext): void => {
