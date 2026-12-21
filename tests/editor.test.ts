@@ -237,7 +237,9 @@ test("keeps draft Copy presses and direct clicks out of the underlying editor", 
 test("uses the terminal hardware cursor for non-block styles", () => {
 	for (const [cursorStyle, sequence] of [
 		["bar", "\x1b[6 q"],
+		["barBlink", "\x1b[5 q"],
 		["underline", "\x1b[4 q"],
+		["underlineBlink", "\x1b[3 q"],
 	] as const) {
 		const writes: string[] = [];
 		let hardwareCursor: boolean | undefined;
@@ -260,6 +262,29 @@ test("uses the terminal hardware cursor for non-block styles", () => {
 		assert.ok(writes.includes(sequence), `${cursorStyle} cursor sequence was sent`);
 		assert.ok(lines.every((line) => !line.includes("\x1b_pi:fc")), "software block cursor was removed");
 	}
+});
+
+test("switches cursor sequences between steady, blinking, and block styles", () => {
+	const writes: string[] = [];
+	let hardwareCursor = false;
+	const hardwareTui = {
+		...tui,
+		terminal: { rows: 24, write: (data: string) => writes.push(data) },
+		getShowHardwareCursor: () => hardwareCursor,
+		setShowHardwareCursor: (enabled: boolean) => { hardwareCursor = enabled; },
+	} as unknown as TUI;
+	const editor = createOpenTuiEditor({ tui: hardwareTui, cursorStyle: "bar" });
+	assert.deepEqual(writes, ["\x1b[6 q"]);
+	editor.setCursorStyle("barBlink");
+	assert.equal(hardwareCursor, true);
+	editor.setCursorStyle("barBlink");
+	editor.setCursorStyle("underlineBlink");
+	assert.equal(hardwareCursor, true);
+	editor.setCursorStyle("underline");
+	assert.equal(hardwareCursor, true);
+	editor.setCursorStyle("block");
+	assert.equal(hardwareCursor, false);
+	assert.deepEqual(writes, ["\x1b[6 q", "\x1b[5 q", "\x1b[3 q", "\x1b[4 q", "\x1b[0 q"]);
 });
 
 test("shows a hardware cursor while previewing a non-block style under an overlay", () => {
@@ -841,10 +866,10 @@ test("restores cursor shape and visibility when the editor is removed", () => {
 		setShowHardwareCursor: (enabled: boolean) => visibility.push(enabled),
 	} as unknown as TUI;
 	const host = createEditorHost(undefined, hardwareTui);
-	const editor = installEditor({} as ExtensionAPI, host.ctx, "bar");
+	const editor = installEditor({} as ExtensionAPI, host.ctx, "barBlink");
 	editor.cleanup();
 
-	assert.ok(writes.includes("\x1b[0 q"), "cursor shape was reset");
+	assert.deepEqual(writes, ["\x1b[5 q", "\x1b[0 q"]);
 	assert.deepEqual(visibility, [true, false]);
 });
 
@@ -877,18 +902,19 @@ test("frame recolors via borderColor (bash mode / thinking level hook)", () => {
 
 test("keeps a hardware cursor after Pi re-applies its runtime settings", () => {
 	const cursorEvents: string[] = [];
+	const writes: string[] = [];
 	const terminal = {
 		columns: 80,
 		rows: 24,
 		kittyProtocolActive: false,
 		start() {},
 		stop() {},
-		write() {},
+		write: (data: string) => writes.push(data),
 		hideCursor: () => cursorEvents.push("hide"),
 		showCursor: () => cursorEvents.push("show"),
 	} as unknown as Terminal;
 	const hostTui = new TuiMainScreen(terminal, false);
-	const editor = createOpenTuiEditor({ tui: hostTui, cursorStyle: "bar" });
+	const editor = createOpenTuiEditor({ tui: hostTui, cursorStyle: "barBlink" });
 	hostTui.addChild(editor);
 	hostTui.setFocus(editor);
 
@@ -897,8 +923,10 @@ test("keeps a hardware cursor after Pi re-applies its runtime settings", () => {
 	// non-block styles.
 	hostTui.setShowHardwareCursor(false);
 	cursorEvents.length = 0;
+	writes.length = 0;
 	(hostTui as unknown as { doRender(): void }).doRender();
 	assert.equal(cursorEvents.at(-1), "show");
+	assert.ok(writes.includes("\x1b[5 q"));
 
 	assert.ok(
 		editor.render(40).every((line) => !line.includes("\x1b_pi:fc")),

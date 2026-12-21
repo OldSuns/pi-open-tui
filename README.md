@@ -10,7 +10,7 @@ A cleaner, more informative terminal UI for the [Pi](https://pi.dev) coding agen
 
 - **Branded Pi header** — model, thinking level, working directory, and quick slash-command hints at a glance
 - **Responsive two-row footer** — directory, Git state, detected runtime, live timer, context usage, tokens, cost, and extension status, gracefully adapting to narrow terminals
-- **Framed editor** — block, bar, and underline cursor styles, built to play nicely with compatible custom editors from other extensions
+- **Framed editor** — block, steady or blinking bar, and steady or blinking underline cursor styles, built to play nicely with compatible custom editors from other extensions
 - **Project & Git awareness** — detects 50+ runtimes and tracks detailed Git state (ahead/behind, staged, modified, untracked, stash, and detached HEAD)
 - **Turn telemetry** — end-of-run summary with TPS, TTFT, duration, stalls, token breakdown, and effective cost rate
 - **Thinking peek** — live 1- or 2-line preview of hidden reasoning while the model is thinking

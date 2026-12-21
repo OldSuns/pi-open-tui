@@ -35,7 +35,7 @@ Python version lookups require `ctx.isProjectTrusted()` to be `true`:
 
 Editor factories registered via the current `ctx.ui.setEditorComponent()` API work regardless of whether they load before or after `pi-open-tui`. Runtime editor replacements (including those triggered from a fresh shortcut context) are decorated when mounted, while temporary dialogs are left untouched. Cleanup restores only methods still owned by `pi-open-tui`, preserving the latest factory and any later wrappers. This ordering guarantee does not apply to header/footer replacements or extensions that bypass the current registration API with a saved setter or direct method patches.
 
-For cursor shapes, **Block** keeps the editor's native cursor behavior, while **Bar** and **Underline** enable the terminal's hardware cursor and emit cursor-shape escape sequences (requiring terminal support). Cleanup restores the previous hardware-cursor visibility.
+For cursor shapes, **Block** keeps the editor's native cursor behavior. **Bar**, **Bar (blink)**, **Underline**, and **Underline (blink)** enable the terminal's hardware cursor and emit cursor-shape escape sequences (requiring terminal support). Cleanup restores the previous hardware-cursor visibility.
 
 #### Responsive footer layout
 
@@ -160,7 +160,7 @@ Python 版本检测要求 `ctx.isProjectTrusted()` 返回 `true`：
 
 通过当前 `ctx.ui.setEditorComponent()` 注册的编辑器工厂无论在 `pi-open-tui` 之前还是之后加载，都能正常配合。运行时替换的编辑器（包括来自新快捷键上下文的替换）会在挂载时自动装饰，临时对话框则保持原样。卸载清理时仅恢复仍归属 `pi-open-tui` 的方法，保留最新的工厂和后注册的包装层。注意：该加载顺序保证不涵盖顶栏/底栏替换，也不适用于绕过当前注册 API（如缓存旧 setter 或直接改写接口方法）的扩展。
 
-光标样式方面，**块（Block）** 沿用编辑器原生表现；**竖线（Bar）** 与 **下划线（Underline）** 会开启终端硬件光标并通过转义序列设置形状（需要终端支持），清理时恢复原有的硬件光标可见状态。
+光标样式方面，**块（Block）** 沿用编辑器原生表现；**竖线（Bar）**、**竖线（闪）**、**下划线（Underline）** 与 **下划线（闪）** 会开启终端硬件光标并通过转义序列设置形状（需要终端支持），清理时恢复原有的硬件光标可见状态。
 
 #### 自适应底栏排版
 
