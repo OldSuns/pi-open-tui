@@ -55,7 +55,7 @@ Follow this lifecycle pattern to stay cleanly in sync with `pi-open-tui`:
 
 **Visibility and fallback**
 
-`footerSegments.extensionSegments` defaults to `true` and controls visibility only—hidden segments still receive updates, and availability and lifecycle remain active. Separately, `footerSegments.extensionStatuses` controls standard `ctx.ui.setStatus()` rows. When `pi-open-tui` is unavailable, you can fall back to `ctx.ui.setStatus()` and clear that fallback row as soon as a footer lifecycle becomes available.
+`footerSegments.extensionSegments` defaults to `true` and controls visibility only—hidden segments still receive updates, and availability and lifecycle remain active. Separately, `footerSegments.extensionStatuses` controls standard `ctx.ui.setStatus()` output (and `footerSegments.extensionStatusesInMainRow` optionally folds those statuses into row 2 after `model` at lower priority than default explicit segments). When `pi-open-tui` is unavailable, you can fall back to `ctx.ui.setStatus()` and clear that fallback row as soon as a footer lifecycle becomes available.
 
 ## System memory example
 

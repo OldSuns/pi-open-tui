@@ -241,6 +241,38 @@ const anchors: readonly FooterBuiltinSegment[] = [
 	"cwd", "hostname", "sessionName", "git", "runtime", "timer", "context", "model", "tokens", "cost",
 ];
 
+test("real Pi fits setStatus entries after model contributions and trims the tail first", async () => {
+	await withHost(true, async ({ current, footer, frame, publish, toggle }) => {
+		await toggle("Footer", "Show in model row");
+		const builtins = stripAnsi(footer()[1]!).trim().replace(/ {2,}/, " ");
+		const baseWidth = visibleWidth(builtins);
+		publish({ key: "plugin", position: { after: "model" }, text: "PLUGIN" });
+		const ui = current().ctx!.ui;
+		ui.setStatus("z", "TRAILING");
+		ui.setStatus("a", "FIRST");
+
+		const modelRow = (suffix: string) => {
+			const width = baseWidth + visibleWidth(suffix);
+			const rows = footer(width).map(stripAnsi);
+			assert.equal(rows.length, 2);
+			assert.ok(visibleWidth(rows[1]!) <= width);
+			return rows[1]!;
+		};
+		assert.match(modelRow(" · PLUGIN · FIRST · TRAILING"), /unknown · PLUGIN · FIRST · TRAILING /);
+		assert.match(modelRow(" · PLUGIN · FIRST · TR..."), / · PLUGIN · FIRST · TR\.\.\. /);
+		assert.match(modelRow(" · PLUGIN · FIRST"), / · PLUGIN · FIRST ↑/);
+		assert.match(modelRow(" · PLUGIN"), / · PLUGIN ↑/);
+		assert.equal(modelRow(""), builtins);
+
+		await toggle("Footer", "Extension footer segments");
+		assert.match(modelRow(" · FIRST · TRAILING"), /unknown · FIRST · TRAILING /);
+		await toggle("General", "Footer in editor border");
+		assert.deepEqual(footer(), []);
+		const bottom = frame().map(stripAnsi).find((line) => line.startsWith("╰"));
+		assert.match(bottom!, /unknown · FIRST · TRAILING /);
+	});
+});
+
 test("real Pi fits contributions beside adaptive Git identity and status", async () => {
 	const branch = `feature/${"x".repeat(50)}`;
 	const gitProject: ExtensionFactory = (pi) => {

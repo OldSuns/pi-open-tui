@@ -30,6 +30,7 @@ export interface FooterSegments {
 	liveTps: boolean;
 	extensionSegments: boolean;
 	extensionStatuses: boolean;
+	extensionStatusesInMainRow: boolean;
 	capitalizeProviderName: boolean;
 	nerdIconSpacing: boolean;
 }
@@ -101,6 +102,7 @@ export const DEFAULT_CONFIG: OpenTuiConfig = {
 		liveTps: true,
 		extensionSegments: true,
 		extensionStatuses: true,
+		extensionStatusesInMainRow: false,
 		capitalizeProviderName: true,
 		nerdIconSpacing: false,
 	},
