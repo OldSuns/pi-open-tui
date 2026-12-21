@@ -81,7 +81,7 @@ In 2-line mode, a long latest line wraps across both rows; otherwise the previou
 
 ### Tool rendering
 
-[tool-view.ts](../extensions/open-tui/tool-view.ts) wraps tool rendering only—execution, arguments, results, and model-visible content are untouched. Built-in compact summaries apply only when Pi tags the tool source as `builtin`. Same-name replacement tools keep their native renderer unless both compact mode and `toolView.extensionTools` are enabled (in which case they use extension handling). `toolView.exclude` overrides both rules.
+[tool-view.ts](../extensions/open-tui/tool-view.ts) wraps tool rendering only—execution, arguments, results, and model-visible content are untouched. Built-in compact summaries apply only when Pi tags the tool source as `builtin`. Same-name replacement tools keep their native renderer unless compact or grouped mode and `toolView.extensionTools` are enabled (in which case they use extension handling). `toolView.exclude` overrides both rules.
 
 - **Status indicators**: Pending rows show a dim dot; running rows pulse between accent and dim once per second; completed rows use dim text with a green dot; errors keep a red dot and summary.
 - **Shell output**: Running commands display the latest 3 nonempty lines; failures preserve the exit status and final output line. Known tool truncation notices are summarized cleanly without stripping unrelated bracketed text or error messages.
@@ -106,6 +106,14 @@ With `toolView.extensionTools` enabled, unrecognized tools get a generic summary
 Native extension renderers initialize on first expansion. Once collapsed again, hidden progress updates are skipped, though completion and error events are still forwarded to already-initialized renderers so their internal timers can stop. Tools that rely on live native progress should be added to `toolView.exclude`.
 
 Recognized `@ff-labs/pi-fff` installations receive dedicated search summaries: `ffgrep` and `fff-multi-grep` report the current page's match count, and `fffind` reports the total matching file count (including FFF's `grep` / `find` / `multi_grep` overrides). Pagination, fuzzy/regex-to-literal fallbacks, and weak-match cap hints are preserved, and indexed file counts are never misreported as matches. Recognition checks Pi's npm source metadata, the installed npm entry path, or the official `dmtrKovalenko/fff` GitHub source with its `packages/pi-fff/src/index.ts` entry point; unrecognized sources or metadata fall back to the generic summary. Expanding preserves FFF's native output and line-length limits.
+
+#### Grouped activity view
+
+When `toolView.mode` is `"grouped"`, [tool-group.ts](../extensions/open-tui/tool-group.ts) and [tool-group-model.ts](../extensions/open-tui/tool-group-model.ts) decorate Pi's transcript `chatContainer` in display order without mutating `chatContainer.children` or underlying session data. Both `render()` and `handleMouse()` delegate to a shadow `Container` so Pi's native hit-testing, `Ctrl+O` expansion, `Ctrl+T` thinking toggle, Copy buttons, and HTML export stay intact.
+
+- **Boundaries**: Any visible assistant text, visible or locally expanded thinking block, user message, error/cancelled tool call, inline image, excluded/unmanaged tool, or unknown component ends the current group and renders in place. Hidden thinking placeholders and empty tool-only assistant turns bridge adjacent managed calls.
+- **Live vs. folded**: While active, a group renders a live rolling tree window of the 3 most recent calls (expanding up to 5 when more calls run concurrently) plus up to 3 lines of live shell tail output. Once settled (or once visible assistant text follows), it folds to a single summary line with semantic counts, cumulative `edit` diff stats (never fabricating `+N` lines for `write`), and wall-clock elapsed time only when observed live. Narrow widths drop lower-priority breakdown parts first while keeping total calls and edit/write summaries visible.
+- **Expansion and fallback**: Clicking a group header expands it in place to compact rows (preserving edit/write previews and native per-tool click-to-expand); manually expanded groups are never auto-collapsed. Global `Ctrl+O` bypasses grouping. If Pi's container layout is unrecognized, rendering falls back cleanly to standard compact rows.
 
 ### Copy-button behavior
 
@@ -206,7 +214,7 @@ Python 版本检测要求 `ctx.isProjectTrusted()` 返回 `true`：
 
 ### 工具渲染
 
-[tool-view.ts](../extensions/open-tui/tool-view.ts) 只在展示层做渲染包装，不触碰工具执行、参数、结果或模型可见内容。仅当 Pi 将工具来源标记为 `builtin` 时才会套用内置摘要；同名替换工具默认维持原生卡片，只有在紧凑模式和 `toolView.extensionTools` 同时开启时才按扩展工具处理。`toolView.exclude` 优先级高于以上规则。
+[tool-view.ts](../extensions/open-tui/tool-view.ts) 只在展示层做渲染包装，不触碰工具执行、参数、结果或模型可见内容。仅当 Pi 将工具来源标记为 `builtin` 时才会套用内置摘要；同名替换工具默认维持原生卡片，只有在紧凑或分组模式与 `toolView.extensionTools` 同时开启时才按扩展工具处理。`toolView.exclude` 优先级高于以上规则。
 
 - **状态圆点**：等待中为暗色圆点；运行中每秒在强调色与暗色间交替；成功为绿色圆点配暗色文字；失败保留红色圆点与错误摘要。
 - **Shell 输出**：运行中实时展示最新 3 行非空输出，失败时保留退出状态与末行输出。已知的工具截断提示会被精炼展示，同时不会误删普通方括号正文或报错信息。
@@ -231,6 +239,14 @@ Python 版本检测要求 `ctx.isProjectTrusted()` 返回 `true`：
 扩展原生渲染器在首次展开时才初始化；再次折叠后会跳过隐藏期间的进度更新，但完成与错误事件仍会转发给已初始化的渲染器，确保其内部计时器能够正常停止。依赖原生实时进度展示的工具可写入 `toolView.exclude`。
 
 对已识别的 `@ff-labs/pi-fff` 扩展，会启用专门的搜索摘要：`ffgrep` 和 `fff-multi-grep` 显示当前页命中数，`fffind` 显示总匹配文件数（同样覆盖 FFF 的 `grep` / `find` / `multi_grep` 覆盖名），并完整保留分页、模糊搜索、正则转字面搜索及弱匹配上限提示，不会把已索引文件数误报为命中数。识别依据包括 Pi 的 npm 来源元数据、已安装 npm 包入口路径，或官方 `dmtrKovalenko/fff` GitHub 仓库及其 `packages/pi-fff/src/index.ts` 入口；未识别的来源或元数据退回通用摘要。展开后保留 FFF 原生输出与行长限制。
+
+#### 分组活动视图
+
+当 `toolView.mode` 为 `"grouped"` 时，[tool-group.ts](../extensions/open-tui/tool-group.ts) 与 [tool-group-model.ts](../extensions/open-tui/tool-group-model.ts) 仅在展示层装饰 Pi 的 `chatContainer`，绝不修改原 `chatContainer.children` 或底层会话数据。`render()` 与 `handleMouse()` 同步委托给同一份镜像 `Container`，确保 Pi 原生点击坐标、`Ctrl+O` 展开、`Ctrl+T` 思考开关、复制按钮与 HTML 导出保持一致。
+
+- **分段边界**：任何可见助手正文、可见或手动点开的思考块、用户消息、失败/取消的工具调用、内联图片、被排除或未接管的工具以及未知组件都会立即断组并原位显示。已隐藏的思考占位和仅含工具调用的空助手轮次会透明桥接相邻的受管工具调用。
+- **运行态与折叠态**：运行中展示最近 3 条调用的实时树形滚动窗（并发运行超过 3 条时最多扩展至 5 条），并附带最多 3 行 Shell 实时尾行。任务结束或后续出现可见正文后，自动收拢为单行语义摘要，包含累计的 `edit` 真实增删行数（不为 `write` 伪造 `+N` 行数），且仅在实时观测到运行时显示墙钟耗时；窄屏优先保留总调用数和编辑/写入统计。
+- **展开与回退**：点击组头可就地展开为紧凑工具行（保留编辑/写入预览与单条原生点击展开），且手动展开的组不会被自动合上；全局 `Ctrl+O` 直接绕过分组。若未识别到预期容器结构，自动安全回退为标准紧凑模式。
 
 ### 复制按钮行为
 

@@ -7,10 +7,11 @@ export const CWD_FORMATS = ["auto", "basename", "full"] as const;
 export type CwdFormat = (typeof CWD_FORMATS)[number];
 export const CURSOR_STYLES = ["block", "bar", "barBlink", "underline", "underlineBlink"] as const;
 export type CursorStyle = (typeof CURSOR_STYLES)[number];
+export const TOOL_VIEW_MODES = ["native", "compact", "grouped"] as const;
+export type ToolViewMode = (typeof TOOL_VIEW_MODES)[number];
 
 export type SettingsLanguage = "en" | "zh";
 export type ThinkingPeekLines = 0 | 1 | 2;
-export type ToolViewMode = "native" | "compact";
 
 export type { IconMode } from "./icons.ts";
 
@@ -51,7 +52,7 @@ export interface ThinkingPeekConfig {
 
 export interface ToolViewConfig {
 	mode: ToolViewMode;
-	/** In compact mode, also collapse tools that are not Pi's own built-ins. */
+	/** In compact and grouped modes, also collapse tools that are not Pi's own built-ins. */
 	extensionTools: boolean;
 	/** Tool names that always keep their native rendering. */
 	exclude: string[];
@@ -139,7 +140,7 @@ function normalizeToolView(value: unknown): ToolViewConfig {
 		? (value as Partial<Record<keyof ToolViewConfig, unknown>>)
 		: {};
 	return {
-		mode: source.mode === "compact" ? "compact" : DEFAULT_CONFIG.toolView.mode,
+		mode: source.mode === "compact" || source.mode === "grouped" ? source.mode : DEFAULT_CONFIG.toolView.mode,
 		extensionTools: source.extensionTools === true,
 		exclude: Array.isArray(source.exclude) ? source.exclude.filter((name): name is string => typeof name === "string") : [],
 	};

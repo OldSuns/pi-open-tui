@@ -106,8 +106,11 @@ test("reports whether configuration was saved", (t) => {
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	const config = structuredClone(DEFAULT_CONFIG);
 	config.header = false;
+	config.toolView.mode = "grouped";
 	assert.equal(saveConfig(config), true);
-	assert.equal(loadConfig().header, false);
+	const loaded = loadConfig();
+	assert.equal(loaded.header, false);
+	assert.equal(loaded.toolView.mode, "grouped");
 	const configPath = join(agentDir, "open-tui.json");
 	rmSync(configPath);
 	mkdirSync(configPath);
@@ -329,19 +332,29 @@ test("toggles copy buttons from General settings", async () => {
 	assert.equal(settings.getConfig().copyButtons, false);
 });
 
-test("toggling tool view settings keeps the other tool view options", async () => {
+test("cycles tool styles and keeps extension settings when the native style hides them", async () => {
 	const config = structuredClone(DEFAULT_CONFIG);
 	config.toolView.exclude = ["subagent_wait"];
 	const settings = await openSettings(config);
 	// Enable Open TUI → Custom header → Settings language → Thinking peek → Copy buttons (fullscreen) → Tool style
-	for (let i = 0; i < 5; i++) settings.component.handleInput("\x1b[B");
-	assert.match(selectedLine(settings.component), /Tool style/);
-	settings.component.handleInput(" ");
-	settings.component.handleInput("\x1b[B");
+	settings.press("\x1b[B", 5);
+	assert.match(selectedLine(settings.component), /Tool style.*Native/);
+	settings.press(" ");
+	assert.match(selectedLine(settings.component), /Compact/);
+	settings.press("\x1b[B");
 	assert.match(selectedLine(settings.component), /Extension & MCP tools/);
-	settings.component.handleInput(" ");
-	assert.equal(settings.getConfig().toolView.extensionTools, true);
-	assert.deepEqual(settings.getConfig().toolView, { mode: "compact", extensionTools: true, exclude: ["subagent_wait"] });
+	settings.press(" ");
+	const options = { extensionTools: true, exclude: ["subagent_wait"] };
+	assert.deepEqual(settings.getConfig().toolView, { mode: "compact", ...options });
+	settings.press("\x1b[A");
+	settings.press(" ");
+	assert.match(selectedLine(settings.component), /Grouped/);
+	assert.deepEqual(settings.getConfig().toolView, { mode: "grouped", ...options });
+	assert.match(settings.component.render(80).join("\n"), /Extension & MCP tools/);
+	settings.press(" ");
+	assert.match(selectedLine(settings.component), /Native/);
+	assert.doesNotMatch(settings.component.render(80).join("\n"), /Extension & MCP tools/);
+	assert.deepEqual(settings.getConfig().toolView, { mode: "native", ...options });
 });
 
 test("toggles the header without resetting a disabled slot and warns when persistence fails", async (t) => {

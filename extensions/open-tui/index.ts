@@ -11,6 +11,7 @@ import { readRuntimeInfo } from "./runtime.ts";
 import { SessionLifecycle } from "./session-lifecycle.ts";
 import { registerSettingsCommand } from "./settings-command.ts";
 import { formatTurnTelemetry, TurnTelemetryTracker } from "./telemetry.ts";
+import { installToolGrouping, type ToolGroupingHandle } from "./tool-group.ts";
 import { registerToolView } from "./tool-view.ts";
 import {
 	createInitialState,
@@ -53,6 +54,7 @@ export default function (pi: ExtensionAPI) {
 	let cleanupFooter: (() => void) | undefined;
 	let editor: ReturnType<typeof installEditor> | undefined;
 	let copyButtons: ReturnType<typeof installCopyButtons> | undefined;
+	let toolGrouping: ToolGroupingHandle | undefined;
 	let pendingUiChange: PendingUiChange | undefined;
 	let runtimeRequest = 0;
 	const footerSegments = createFooterSegments(pi.events, () => requestFooterRender?.());
@@ -151,6 +153,14 @@ export default function (pi: ExtensionAPI) {
 				getTheme: () => ctx.ui.theme,
 				isEnabled: () => config.copyButtons,
 			});
+			toolGrouping = installToolGrouping({
+				getTui: editor.getTui,
+				getTheme: () => ctx.ui.theme,
+				getGlyphs: () => resolveGlyphs(config.icons.mode),
+				isEnabled: () => config.enabled && config.toolView.mode === "grouped",
+				isAgentWorking: () => state.workingSince !== undefined,
+				getToolsExpanded: () => lastCtx?.ui.getToolsExpanded() ?? false,
+			});
 			active = true;
 			if (requestFooterRender) footerSegments.activate();
 		}
@@ -162,10 +172,12 @@ export default function (pi: ExtensionAPI) {
 		if (active) {
 			cleanupHeader?.();
 			cleanupFooter?.();
+			toolGrouping?.cleanup();
 			copyButtons?.cleanup();
 			editor?.cleanup();
 			cleanupHeader = undefined;
 			cleanupFooter = undefined;
+			toolGrouping = undefined;
 			copyButtons = undefined;
 			editor = undefined;
 			requestFooterRender = undefined;
@@ -244,6 +256,8 @@ export default function (pi: ExtensionAPI) {
 		clearPeekLabel(ctx);
 
 		applyUi(ctx);
+		toolGrouping?.resetSession();
+		toolGrouping?.refresh();
 
 		refreshInteractiveState(ctx, true);
 	});
@@ -268,6 +282,8 @@ export default function (pi: ExtensionAPI) {
 		peekTaskEpoch++;
 		state.workingSince = Date.now();
 		state.lastDoneIn = undefined;
+		toolGrouping?.beginRun();
+		toolGrouping?.ensureAttached();
 		startWorkingTimer();
 	});
 
@@ -279,6 +295,7 @@ export default function (pi: ExtensionAPI) {
 			state.lastDoneIn = Date.now() - state.workingSince;
 			state.workingSince = undefined;
 		}
+		toolGrouping?.refresh();
 		requestFooterRender?.();
 	});
 
@@ -304,9 +321,16 @@ export default function (pi: ExtensionAPI) {
 	pi.on("message_update", (event, ctx) => {
 		turnTelemetry.handle(event);
 		if (!sessionLifecycle.isCurrent() || ctx.isIdle()) return;
-		if (!isPeekEnabled()) return;
 		const message = event.message;
 		if (!message || message.role !== "assistant") return;
+		if (Array.isArray(message.content)) {
+			for (const part of message.content) {
+				if (part?.type === "toolCall" && typeof part.id === "string") {
+					toolGrouping?.noteRunToolCall(part.id);
+				}
+			}
+		}
+		if (!isPeekEnabled()) return;
 		if (peek.phase === "done") return;
 		const parts = collectPeekParts(message.content);
 		const next = reducePeek(peek, parts);
@@ -324,6 +348,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("tool_execution_start", (event) => {
 		turnTelemetry.handle(event);
+		toolGrouping?.noteRunToolCall(event.toolCallId);
 	});
 
 	pi.on("turn_end", (event) => {
@@ -336,6 +361,7 @@ export default function (pi: ExtensionAPI) {
 			const message = formatTurnTelemetry(telemetry, ctx.ui.theme, config.telemetry, config.icons.mode);
 			if (message) ctx.ui.notify(message, "info");
 		}
+		toolGrouping?.refresh();
 		// Only clear the peek label when this task is still the current one.
 		const settleEpoch = peekTaskEpoch;
 		if (peekSettleTimer) clearTimeout(peekSettleTimer);
@@ -375,12 +401,16 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_compact", (_event, ctx) => {
 		if (!sessionLifecycle.isCurrent()) return;
 		invalidateUsageCache();
+		toolGrouping?.resetSession();
+		toolGrouping?.refresh();
 		refreshInteractiveState(ctx);
 	});
 
 	pi.on("session_tree", (_event, ctx) => {
 		if (!sessionLifecycle.isCurrent()) return;
 		invalidateUsageCache();
+		toolGrouping?.resetSession();
+		toolGrouping?.refresh();
 		refreshInteractiveState(ctx);
 	});
 
@@ -407,6 +437,9 @@ export default function (pi: ExtensionAPI) {
 			const cursorStyleChanged = config.cursorStyle !== newConfig.cursorStyle;
 			const headerChanged = config.header !== newConfig.header;
 			const copyButtonsChanged = config.copyButtons !== newConfig.copyButtons;
+			const toolGroupingChanged = config.enabled !== newConfig.enabled
+				|| config.toolView.mode !== newConfig.toolView.mode
+				|| config.icons.mode !== newConfig.icons.mode;
 			const thinkingPeekLinesChanged = config.thinkingPeek.lines !== newConfig.thinkingPeek.lines;
 			if (!saveConfig(newConfig)) {
 				lastCtx?.ui.notify(newConfig.settingsLanguage === "zh"
@@ -428,6 +461,7 @@ export default function (pi: ExtensionAPI) {
 				cleanupHeader = newConfig.header ? installHeader(pi, lastCtx) : undefined;
 			}
 			if (copyButtonsChanged) copyButtons?.refresh();
+			if (toolGroupingChanged) toolGrouping?.refresh();
 			if (lastCtx) {
 				pendingUiChange = getPendingUiChange(newConfig.enabled, active);
 			}

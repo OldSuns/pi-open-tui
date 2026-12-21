@@ -14,7 +14,7 @@ import {
 	truncateToWidth,
 	visibleWidth,
 } from "@earendil-works/pi-tui";
-import { CURSOR_STYLES, type IconMode, type OpenTuiConfig, type SettingsLanguage, type ThinkingPeekLines } from "./config.ts";
+import { CURSOR_STYLES, TOOL_VIEW_MODES, type IconMode, type OpenTuiConfig, type SettingsLanguage, type ThinkingPeekLines } from "./config.ts";
 
 interface SettingItem {
 	id: string;
@@ -94,7 +94,7 @@ const COPY = {
 			on: "On",
 			off: "Off",
 			thinkingPeek: { off: "Off", one: "1 line", two: "2 lines" },
-			toolView: { native: "Native", compact: "Compact" },
+			toolView: { native: "Native", compact: "Compact", grouped: "Grouped" },
 			languages: { en: "English", zh: "简体中文" },
 			cursorStyles: { block: "Block", bar: "Bar", barBlink: "Bar (blink)", underline: "Underline", underlineBlink: "Underline (blink)" },
 			icons: { auto: "Auto", nerd: "Nerd", unicode: "Unicode", ascii: "ASCII" },
@@ -158,7 +158,7 @@ const COPY = {
 			on: "开启",
 			off: "关闭",
 			thinkingPeek: { off: "关闭", one: "单行", two: "双行" },
-			toolView: { native: "原生", compact: "紧凑" },
+			toolView: { native: "原生", compact: "紧凑", grouped: "分组" },
 			languages: { en: "English", zh: "简体中文" },
 			cursorStyles: { block: "方块", bar: "竖线", barBlink: "闪烁竖线", underline: "下划线", underlineBlink: "闪烁下划线" },
 			icons: { auto: "自动", nerd: "Nerd", unicode: "Unicode", ascii: "ASCII" },
@@ -239,7 +239,7 @@ function buildFeaturesItems(config: OpenTuiConfig, copy: SettingsCopy): SettingG
 				{ id: "thinkingPeek", label: copy.labels.thinkingPeek, currentValue: formatThinkingPeekLines(config.thinkingPeek.lines, copy) },
 				{ id: "copyButtons", label: copy.labels.copyButtons, currentValue: flag(config.copyButtons) },
 				{ id: "toolView", label: copy.labels.toolView, currentValue: copy.values.toolView[config.toolView.mode] },
-				...(config.toolView.mode === "compact" ? [
+				...(config.toolView.mode !== "native" ? [
 					{ id: "extensionTools", label: `  ${copy.labels.extensionTools}`, currentValue: flag(config.toolView.extensionTools) },
 				] : []),
 			],
@@ -364,7 +364,9 @@ function handleSettingChange(
 		if (itemId === "settingsLanguage") return toggleLanguage(config);
 		if (itemId === "thinkingPeek") return cycleThinkingPeek(config);
 		if (itemId === "toolView") {
-			return { ...config, toolView: { ...config.toolView, mode: config.toolView.mode === "native" ? "compact" : "native" } };
+			const currentIdx = TOOL_VIEW_MODES.indexOf(config.toolView.mode);
+			const mode = TOOL_VIEW_MODES[(currentIdx + 1) % TOOL_VIEW_MODES.length];
+			return { ...config, toolView: { ...config.toolView, mode } };
 		}
 		if (itemId === "extensionTools") {
 			return { ...config, toolView: { ...config.toolView, extensionTools: !config.toolView.extensionTools } };

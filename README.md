@@ -14,7 +14,7 @@ A cleaner, more informative terminal UI for the [Pi](https://pi.dev) coding agen
 - **Project & Git awareness** — detects 50+ runtimes and tracks detailed Git state (ahead/behind, staged, modified, untracked, stash, and detached HEAD)
 - **Turn telemetry** — end-of-run summary with TPS, TTFT, duration, stalls, token breakdown, and effective cost rate
 - **Thinking peek** — live 1- or 2-line preview of hidden reasoning while the model is thinking
-- **Compact tool view** — scannable call summaries with syntax-highlighted edit/write previews, plus optional support for extension and MCP tools
+- **Compact & grouped tool views** — scannable call summaries with syntax-highlighted edit/write previews, an optional grouped mode that folds intermediate activity into one-line summaries between replies, and optional support for extension and MCP tools
 - **Fullscreen Copy buttons** — one-click `[Copy]` for code blocks, user messages, and input drafts
 - **Interactive settings** — configure everything live in English or Simplified Chinese with `/open-tui`
 
@@ -68,7 +68,7 @@ Settings are saved to `open-tui.json` in Pi's agent directory (`~/.pi/agent` by 
 | Icons & cursor style | Appearance | Auto icons, block cursor |
 | Footer fields & run stats | Footer / Run stats | Individually toggleable |
 
-Switching **Tool style** to **Compact** reveals **Extension & MCP tools** underneath it; switching back to **Native** hides the child toggle without forgetting its saved value. For the full JSON schema, defaults, and tool exclusions, see the [configuration reference](./docs/configuration.md#english).
+Switching **Tool style** to **Compact** or **Grouped** reveals **Extension & MCP tools** underneath it; switching back to **Native** hides the child toggle without forgetting its saved value. For the full JSON schema, defaults, and tool exclusions, see the [configuration reference](./docs/configuration.md#english).
 
 ## Features
 
@@ -136,7 +136,8 @@ Tool rendering defaults to **Native**. Switch **General → Messages & tools →
 - **Built-in `codemode` & `tool_search`** — `codemode` surfaces up to three recent nested calls along with total counts, elapsed time, and a one-line output or error summary; `tool_search` shows how many tools loaded and previews up to three names. Both work automatically in Compact mode without enabling **Extension & MCP tools**.
 - **Expand on demand** — Click any row to open its native card, or press `Ctrl+O` to expand everything. Underlying tool calls, results, and model-visible content are never altered.
 - **Extension & MCP tools** — Enable **Extension & MCP tools** to include extension and MCP tools (with dedicated search summaries for `@ff-labs/pi-fff`). Add specific tool names to `toolView.exclude` in `open-tui.json` if you want them to stay native.
-- **Applies to new rows** — Toggling the mode affects newly created rows; run `/reload` or start a new session to restyle the full transcript.
+- **Grouped mode** — Choose **Grouped** (`toolView.mode: "grouped"`) to fold consecutive intermediate tool calls (and hidden thinking placeholders) between visible assistant replies into a single quiet summary line once settled—e.g. `▸ Worked · 2 reads · 1 search · 1 shell · 1 edit (+12 −3) · 4.2s`. While running, it shows a live tree window of the 3 most recent calls (expanding up to 5 when concurrent calls are active) plus live shell output. Click the summary line to expand that group in place into compact rows (including edit/write previews), or press `Ctrl+O` to expand everything. Failed or cancelled calls, inline images, visible thinking blocks, and excluded tools always stay visible.
+- **Applies to new rows** — Switching between **Compact** and **Grouped** updates existing compact rows immediately, while rows already rendered in **Native** mode keep their layout until `/reload` or a new session.
 
 See [tool rendering details](./docs/implementation.md#tool-rendering) for preview limits, extension summaries, and renderer compatibility.
 

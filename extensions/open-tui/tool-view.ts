@@ -46,6 +46,7 @@ interface RowState {
 	resultCard?: Box;
 	hasResult?: boolean;
 	startedAt?: number;
+	endedAt?: number;
 	pulse?: ReturnType<typeof setInterval>;
 	pulseBright?: boolean;
 	preview?: {
@@ -517,6 +518,30 @@ function genericResult(result: ToolResult, theme: Theme, context: RenderContext)
 	return new Text(output ? theme.fg("toolOutput", output) : "", 0, 0);
 }
 
+export interface CompactRendererMeta {
+	toolName: string;
+	generic: boolean;
+	fffKind?: "grep" | "find";
+	summarize(result: ToolResult, args: Args, durationMs?: number): string;
+	isCancelled(result: ToolResult): boolean;
+	hasNestedFailure(result: ToolResult): boolean;
+}
+
+const COMPACT_RENDERERS = new WeakMap<object, CompactRendererMeta>();
+
+export function getCompactRendererMeta(renderers: object | undefined): CompactRendererMeta | undefined {
+	return renderers ? COMPACT_RENDERERS.get(renderers) : undefined;
+}
+
+export function toolLabel(toolName: string): string {
+	return Object.hasOwn(TOOL_LABELS, toolName) ? TOOL_LABELS[toolName]! : sanitizeStatus(toolName);
+}
+
+export function extractEditDiffStats(result: ToolResult): { added: number; removed: number } | undefined {
+	const diff = details(result).diff;
+	return typeof diff === "string" ? diffStats(diff) : undefined;
+}
+
 /**
  * `generic` is for tools other than Pi's own built-ins: their output format and renderers are
  * unknown. A known extension can supply its own summary. Native renderers start on expansion;
@@ -529,8 +554,9 @@ export function createCompactRenderers(
 	running?: Map<string, RowState | undefined>,
 	generic = false,
 	summarizeExtension = summarizeGeneric,
+	fff?: "grep" | "find",
 ): ToolRenderers {
-	const label = Object.hasOwn(TOOL_LABELS, toolName) ? TOOL_LABELS[toolName]! : sanitizeStatus(toolName);
+	const label = toolLabel(toolName);
 	const isShell = !generic && (toolName === "bash" || toolName === "powershell");
 	const isCodemode = !generic && toolName === "codemode";
 	const isToolSearch = !generic && toolName === "tool_search";
@@ -546,7 +572,7 @@ export function createCompactRenderers(
 	const feedCollapsedNative = (row: RowState, isPartial: boolean, isError: boolean) =>
 		row.nativeCall !== undefined && (!isPartial || isError);
 
-	return {
+	const renderers: ToolRenderers = {
 		renderShell: "self",
 		renderCall(args, theme, context) {
 			const row = rowState(context);
@@ -608,7 +634,10 @@ export function createCompactRenderers(
 			const row = rowState(context);
 			row.hasResult = true;
 			const partial = options.isPartial && !context.isError;
-			if (!options.isPartial || context.isError) stopPulse(row);
+			if (!options.isPartial || context.isError) {
+				stopPulse(row);
+				if (row.startedAt !== undefined) row.endedAt ??= Date.now();
+			}
 			if (!lazyNative || context.expanded || feedCollapsedNative(row, options.isPartial, context.isError)) {
 				row.nativeResult = renderNativeResult?.(result, options, theme, nativeContext(context, row, row.nativeResult));
 			}
@@ -675,6 +704,25 @@ export function createCompactRenderers(
 			}, theme, glyphs, !partial);
 		},
 	};
+	COMPACT_RENDERERS.set(renderers, {
+		toolName,
+		generic,
+		fffKind: fff,
+		summarize(result, args, durationMs) {
+			const timed = isShell || lazyNative;
+			const duration = timed && durationMs !== undefined ? ` · ${formatElapsed(durationMs)}` : "";
+			return generic ? summarizeExtension(result, duration)
+				: isCodemode ? summarizeCodemode(result, duration)
+					: summarizeResult(toolName, result, args) + duration;
+		},
+		isCancelled(result) {
+			return isCodemode && codemodeCalls(result).some((call) => call.status === "cancelled");
+		},
+		hasNestedFailure(result) {
+			return isCodemode && codemodeCalls(result).some((call) => call.status === "error");
+		},
+	});
+	return renderers;
 }
 
 const OWNED_TOOLS = new Set(Object.keys(TOOL_LABELS));
@@ -688,7 +736,10 @@ export function registerToolView(pi: ExtensionAPI, getView: () => ToolViewConfig
 	pi.on("tool_execution_start", (event) => { running.set(event.toolCallId, undefined); });
 	pi.on("tool_execution_end", (event) => {
 		const row = running.get(event.toolCallId);
-		if (row) stopPulse(row);
+		if (row) {
+			stopPulse(row);
+			if (row.startedAt !== undefined) row.endedAt ??= Date.now();
+		}
 		running.delete(event.toolCallId);
 	});
 	pi.on("session_shutdown", () => {
@@ -698,7 +749,7 @@ export function registerToolView(pi: ExtensionAPI, getView: () => ToolViewConfig
 	pi.registerToolRenderer((toolName, next) => {
 		const native = next();
 		const view = getView();
-		if (view.mode !== "compact" || view.exclude.includes(toolName)) return native;
+		if ((view.mode !== "compact" && view.mode !== "grouped") || view.exclude.includes(toolName)) return native;
 		const sourceInfo = OWNED_TOOLS.has(toolName) || view.extensionTools && FFF_TOOLS.has(toolName)
 			? pi.getAllTools().find((tool) => tool.name === toolName)?.sourceInfo : undefined;
 		const builtin = OWNED_TOOLS.has(toolName) && sourceInfo?.source === "builtin";
@@ -706,6 +757,6 @@ export function registerToolView(pi: ExtensionAPI, getView: () => ToolViewConfig
 		if (!view.extensionTools) return native;
 		const fff = fffKind(toolName, sourceInfo);
 		return createCompactRenderers(toolName, native, glyphs, running, true,
-			fff ? (result, duration) => summarizeFff(fff, result, duration) : summarizeGeneric);
+			fff ? (result, duration) => summarizeFff(fff, result, duration) : summarizeGeneric, fff);
 	});
 }
