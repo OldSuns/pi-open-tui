@@ -14,7 +14,7 @@ import {
 	truncateToWidth,
 	visibleWidth,
 } from "@earendil-works/pi-tui";
-import type { CursorStyle, IconMode, OpenTuiConfig, SettingsLanguage, ThinkingPeekLines } from "./config.ts";
+import { CURSOR_STYLES, type IconMode, type OpenTuiConfig, type SettingsLanguage, type ThinkingPeekLines } from "./config.ts";
 
 interface SettingItem {
 	id: string;
@@ -92,7 +92,7 @@ const COPY = {
 			thinkingPeek: { off: "Off", one: "1 line", two: "2 lines" },
 			toolView: { native: "Native", compact: "Compact" },
 			languages: { en: "English", zh: "简体中文" },
-			cursorStyles: { block: "Block", bar: "Bar", underline: "Underline" },
+			cursorStyles: { block: "Block", bar: "Bar", barBlink: "Bar (blink)", underline: "Underline", underlineBlink: "Underline (blink)" },
 			icons: { auto: "Auto", nerd: "Nerd", unicode: "Unicode", ascii: "ASCII" },
 		},
 	},
@@ -152,7 +152,7 @@ const COPY = {
 			thinkingPeek: { off: "关闭", one: "单行", two: "双行" },
 			toolView: { native: "原生", compact: "紧凑" },
 			languages: { en: "English", zh: "简体中文" },
-			cursorStyles: { block: "块", bar: "竖线", underline: "下划线" },
+			cursorStyles: { block: "块", bar: "竖线", barBlink: "竖线（闪）", underline: "下划线", underlineBlink: "下划线（闪）" },
 			icons: { auto: "自动", nerd: "Nerd", unicode: "Unicode", ascii: "ASCII" },
 		},
 	},
@@ -191,9 +191,8 @@ function toggleLanguage(config: OpenTuiConfig): OpenTuiConfig {
 }
 
 function cycleCursorStyle(config: OpenTuiConfig): OpenTuiConfig {
-	const order: CursorStyle[] = ["block", "bar", "underline"];
-	const currentIdx = order.indexOf(config.cursorStyle);
-	const next = order[(currentIdx + 1) % order.length]!;
+	const currentIdx = CURSOR_STYLES.indexOf(config.cursorStyle);
+	const next = CURSOR_STYLES[(currentIdx + 1) % CURSOR_STYLES.length]!;
 	return { ...config, cursorStyle: next };
 }
 

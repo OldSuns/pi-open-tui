@@ -15,9 +15,11 @@ function fillLine(content: string, width: number): string {
 	return `${truncated}${pad}`;
 }
 
-const CURSOR_STYLE_SEQUENCES: Partial<Record<CursorStyle, string>> = {
+const CURSOR_STYLE_SEQUENCES: Record<Exclude<CursorStyle, "block">, string> = {
 	bar: "\x1b[6 q",
+	barBlink: "\x1b[5 q",
 	underline: "\x1b[4 q",
+	underlineBlink: "\x1b[3 q",
 };
 const DEFAULT_CURSOR_STYLE_SEQUENCE = "\x1b[0 q";
 const EDITOR_FRAME_LEFT_INSET = 2;
@@ -96,8 +98,7 @@ function removeSoftwareCursor(line: string, cursorMarker = ""): string {
 function configureCursor(tui: TUI, cursorStyle: CursorStyle): void {
 	if (cursorStyle === "block") return;
 	tui.setShowHardwareCursor(true);
-	const sequence = CURSOR_STYLE_SEQUENCES[cursorStyle];
-	if (sequence) tui.terminal.write(sequence);
+	tui.terminal.write(CURSOR_STYLE_SEQUENCES[cursorStyle]);
 }
 
 interface BorderGap {

@@ -43,7 +43,7 @@ A few behaviors worth noting:
 | `inlineFooter` | `false` | Moves the two main footer rows into a compatible editor's borders (extension status rows stay separate) |
 | `copyButtons` | `true` | Shows `[Copy]` buttons on code blocks, user messages, and nonempty input drafts in fullscreen mode |
 | `settingsLanguage` | `"en"` | `"en"` or `"zh"` — controls the `/open-tui` dialog language |
-| `cursorStyle` | `"block"` | `"block"`, `"bar"`, or `"underline"` (`"bar"` and `"underline"` require terminal cursor-shape support) |
+| `cursorStyle` | `"block"` | `"block"`, `"bar"`, `"barBlink"`, `"underline"`, or `"underlineBlink"` (non-block styles require terminal cursor-shape support) |
 | `icons.mode` | `"auto"` | `"auto"`, `"nerd"`, `"unicode"`, or `"ascii"` — see [Icons](#icons) |
 | `thinkingPeek.lines` | `1` | `0` (off), `1`, or `2` — live reasoning preview while Pi's Hide thinking is enabled |
 | `toolView.mode` | `"native"` | `"native"` or `"compact"` — applied when Pi creates each tool row |
@@ -166,7 +166,7 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 | `inlineFooter` | `false` | 将两条主底栏嵌入兼容输入框的上下边框（扩展状态行仍独立显示） |
 | `copyButtons` | `true` | 全屏模式下在代码块、用户消息和非空输入草稿上显示 `[Copy]` 按钮 |
 | `settingsLanguage` | `"en"` | `"en"` 或 `"zh"`，切换 `/open-tui` 界面的语言 |
-| `cursorStyle` | `"block"` | `"block"`、`"bar"` 或 `"underline"`（后两者需要终端支持光标形状控制） |
+| `cursorStyle` | `"block"` | `"block"`、`"bar"`、`"barBlink"`、`"underline"` 或 `"underlineBlink"`（非块状样式需要终端支持光标形状控制） |
 | `icons.mode` | `"auto"` | `"auto"`、`"nerd"`、`"unicode"` 或 `"ascii"`，详见[图标](#图标) |
 | `thinkingPeek.lines` | `1` | `0`（关闭）、`1` 或 `2`，在 Pi 开启 Hide thinking 时实时预览推理尾行 |
 | `toolView.mode` | `"native"` | `"native"` 或 `"compact"`，在 Pi 创建每条工具行时决定渲染方式 |

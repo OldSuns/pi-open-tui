@@ -5,9 +5,10 @@ import type { IconMode } from "./icons.ts";
 
 export const CWD_FORMATS = ["auto", "basename", "full"] as const;
 export type CwdFormat = (typeof CWD_FORMATS)[number];
+export const CURSOR_STYLES = ["block", "bar", "barBlink", "underline", "underlineBlink"] as const;
+export type CursorStyle = (typeof CURSOR_STYLES)[number];
 
 export type SettingsLanguage = "en" | "zh";
-export type CursorStyle = "block" | "bar" | "underline";
 export type ThinkingPeekLines = 0 | 1 | 2;
 export type ToolViewMode = "native" | "compact";
 
@@ -222,7 +223,7 @@ export function loadConfig(notify?: (msg: string, level: "warning" | "info") => 
 		if (config.settingsLanguage !== "en" && config.settingsLanguage !== "zh") {
 			config.settingsLanguage = DEFAULT_CONFIG.settingsLanguage;
 		}
-		if (config.cursorStyle !== "block" && config.cursorStyle !== "bar" && config.cursorStyle !== "underline") {
+		if (!CURSOR_STYLES.includes(config.cursorStyle)) {
 			config.cursorStyle = DEFAULT_CONFIG.cursorStyle;
 		}
 		if (typeof config.thinkingPeek !== "object" || config.thinkingPeek === null || Array.isArray(config.thinkingPeek)) {

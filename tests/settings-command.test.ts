@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { createEventBus, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type Component, type KeybindingsManager, type TUI } from "@earendil-works/pi-tui";
-import { DEFAULT_CONFIG, loadConfig, saveConfig, type OpenTuiConfig } from "../extensions/open-tui/config.ts";
+import { CURSOR_STYLES, DEFAULT_CONFIG, loadConfig, saveConfig, type OpenTuiConfig } from "../extensions/open-tui/config.ts";
 import { installEditor } from "../extensions/open-tui/editor.ts";
 import openTui, { getPendingUiChange } from "../extensions/open-tui/index.ts";
 import { registerSettingsCommand } from "../extensions/open-tui/settings-command.ts";
@@ -173,21 +173,22 @@ test("previews cursor styles from the Appearance tab", async () => {
 	settings.component.handleInput("\t");
 	settings.component.handleInput("\x1b[B");
 	settings.component.handleInput("\r");
-
-	assert.equal(settings.getConfig().cursorStyle, "bar");
 	assert.equal(settings.isClosed(), false);
 	assert.equal(editorInstalls, 1);
-	assert.equal(hardwareCursor, true);
-	assert.ok(writes.includes("\x1b[6 q"));
-
-	settings.component.handleInput("\r");
-	assert.equal(settings.getConfig().cursorStyle, "underline");
-	assert.ok(writes.includes("\x1b[4 q"));
-
-	settings.component.handleInput("\r");
-	assert.equal(settings.getConfig().cursorStyle, "block");
-	assert.equal(hardwareCursor, false);
-	assert.ok(writes.includes("\x1b[0 q"));
+	const cycle = [
+		["bar", "Bar", true],
+		["barBlink", "Bar (blink)", true],
+		["underline", "Underline", true],
+		["underlineBlink", "Underline (blink)", true],
+		["block", "Block", false],
+	] as const;
+	for (const [cursorStyle, label, expectedHardwareCursor] of cycle) {
+		assert.equal(settings.getConfig().cursorStyle, cursorStyle);
+		assert.ok(selectedLine(settings.component).trimEnd().endsWith(label));
+		assert.equal(hardwareCursor, expectedHardwareCursor);
+		if (cursorStyle !== "block") settings.component.handleInput("\r");
+	}
+	assert.deepEqual(writes, ["\x1b[6 q", "\x1b[5 q", "\x1b[4 q", "\x1b[3 q", "\x1b[0 q"]);
 	assert.equal(editorInstalls, 1);
 	assert.match(selectedLine(settings.component), /Cursor style/);
 	assert.match(settings.component.render(80).join("\n"), /\[Appearance\].*Icon mode.*Cursor style/s);
@@ -290,6 +291,13 @@ test("supports localized settings and keyboard shortcuts", async () => {
 	reopened.press("\x1b[B", 2);
 	reopened.component.handleInput("\x1b[C");
 	assert.match(reopened.component.render(80).join("\n"), /\[外观\].*图标模式.*光标样式/s);
+	reopened.component.handleInput("\x1b[B");
+	reopened.component.handleInput("\r");
+	reopened.component.handleInput("\r");
+	assert.match(selectedLine(reopened.component), /竖线（闪）/);
+	reopened.component.handleInput("\r");
+	reopened.component.handleInput("\r");
+	assert.match(selectedLine(reopened.component), /下划线（闪）/);
 	reopened.component.handleInput("\x1b[D");
 	assert.match(selectedLine(reopened.component), /语言/);
 	reopened.component.handleInput("q");
@@ -512,6 +520,16 @@ test("normalizes invalid settings values", (t) => {
 	assert.equal(loaded.thinkingPeek.lines, 1);
 	assert.deepEqual(loaded.toolView, { mode: "native", extensionTools: false, exclude: ["keep"] });
 	assert.equal("fullscreen" in loaded, true);
+});
+
+test("loads every supported cursor style", (t) => {
+	const agentDir = temporaryDirectory(t, "pi-open-tui-");
+	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	for (const cursorStyle of CURSOR_STYLES) {
+		writeFileSync(join(agentDir, "open-tui.json"), JSON.stringify({ cursorStyle }), "utf8");
+		assert.equal(loadConfig().cursorStyle, cursorStyle);
+	}
 });
 
 test("cycles the thinking peek line count from General settings", async () => {
