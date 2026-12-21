@@ -43,7 +43,7 @@ For cursor shapes, **Block** keeps the editor's native cursor behavior. **Bar**,
 
 - **Regular two-row footer**: When no external segments are present, row 1 compacts fields first (directory basename, context percentage only, timer without live TPS) before shrinking or dropping runtime/context, then Git, session name, hostname/timer, and finally the directory. Row 2 prioritizes token/cost statistics over the model label.
 - **Inline mode (`inlineFooter: true`)**: Moves row 1 into the top editor border (session name and Git on the left; directory, hostname, runtime, timer, and context on the right) and row 2 into the bottom border (model on the left; tokens and cost on the right). If no compatible framed editor is active, the footer automatically stays separate.
-- **Extension status rows**: Always render outside the editor frame and may wrap. Styled statuses preserve ANSI colors; unstyled statuses use the muted theme color. Control sequences and line breaks are stripped.
+- **Extension status rows**: By default, render outside the editor frame and may wrap. With `footerSegments.extensionStatusesInMainRow` enabled, `ctx.ui.setStatus()` entries fold into row 2 after the model (including the bottom border in `inlineFooter` mode) on a single line, shedding trailing entries first on narrow widths. Styled statuses preserve ANSI colors; unstyled statuses use the muted theme color. Control sequences and line breaks are stripped.
 - **Contributed main-row segments**: Follow the shared width and priority rules in [Extension footer segments](./footer-segments.md#placement-and-width). Hiding a built-in field leaves its anchor usable. Replacing the footer, disabling the extension, or shutting down the session invalidates the contribution lifecycle—contributors must republish once a new lifecycle starts.
 
 ### Usage and telemetry
@@ -168,7 +168,7 @@ Python 版本检测要求 `ctx.isProjectTrusted()` 返回 `true`：
 
 - **常规双行底栏**：没有外部注入片段时，第一行先将各字段切为紧凑形态（仅显示目录名、只显示上下文百分比、隐藏实时 TPS），空间仍不足时依次缩短或移除运行环境/上下文、Git、会话名、主机名/计时器，最后才是当前目录；第二行优先保住 Token 和费用统计，再缩短模型标签。
 - **内嵌模式（`inlineFooter: true`）**：第一行移入上边框（左侧放会话名与 Git，右侧依次为目录、主机名、运行环境、计时器和上下文），第二行移入下边框（左侧模型，右侧 Token/费用）。若当前没有兼容的带框编辑器，则自动回退为独立底栏。
-- **扩展状态行**：始终显示在编辑器边框外，支持自动换行。带样式的状态保留 ANSI 颜色，无样式文本使用 muted 主题色；终端控制命令和换行符会被过滤。
+- **扩展状态行**：默认显示在编辑器边框外，支持自动换行；开启 `footerSegments.extensionStatusesInMainRow` 后，`ctx.ui.setStatus()` 条目会单行并入第二行模型名之后（含 `inlineFooter` 模式的下边框），空间不足时优先从尾部裁剪或隐藏。带样式的状态保留 ANSI 颜色，无样式文本使用 muted 主题色；终端控制命令和换行符会被过滤。
 - **主底栏外部片段**：遵循[扩展底栏接口](./footer-segments.md#placement-and-width)中的共享宽度与优先级规则。隐藏内置字段不会移除对应锚点；底栏被替换、扩展关闭或会话结束都会使当前生命周期失效，提供方需在新生命周期重新发布。
 
 ### 用量与遥测

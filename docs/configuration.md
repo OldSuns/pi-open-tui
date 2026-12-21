@@ -31,6 +31,7 @@ Run `/open-tui` to configure the extension interactively. Options are grouped in
 A few behaviors worth noting:
 
 - **Compact extension tools** only appears when **Tool view** is set to **Compact**. Switching back to **Native** hides the row without resetting its saved value.
+- **Inline beside model** only appears when **Extension status line** is enabled. Turning off **Extension status line** hides the child row without resetting its saved value.
 - Toggling the master **Enabled** switch installs or removes the UI once you close the dialog.
 - Existing config files are forward-compatible and need no manual migration.
 
@@ -40,7 +41,7 @@ A few behaviors worth noting:
 | --- | --- | --- |
 | `enabled` | `true` | Master switch for `pi-open-tui` |
 | `header` | `true` | Replaces the top header; set to `false` to leave that slot to Pi or another extension |
-| `inlineFooter` | `false` | Moves the two main footer rows into a compatible editor's borders (extension status rows stay separate) |
+| `inlineFooter` | `false` | Moves the two main footer rows into a compatible editor's borders (extension status rows stay separate unless `footerSegments.extensionStatusesInMainRow` is enabled) |
 | `copyButtons` | `true` | Shows `[Copy]` buttons on code blocks, user messages, and nonempty input drafts in fullscreen mode |
 | `settingsLanguage` | `"en"` | `"en"` or `"zh"` — controls the `/open-tui` dialog language |
 | `cursorStyle` | `"block"` | `"block"`, `"bar"`, `"barBlink"`, `"underline"`, or `"underlineBlink"` (non-block styles require terminal cursor-shape support) |
@@ -89,7 +90,8 @@ All keys below are booleans inside `footerSegments`:
 | `tokens` | `true` | Cumulative input/output tokens and latest assistant cache-hit percentage |
 | `cost` | `true` | Cumulative session cost reported by Pi |
 | `liveTps` | `true` | Live streaming speed estimate beside the working timer |
-| `extensionStatuses` | `true` | Separate `ctx.ui.setStatus()` rows, including MCP status |
+| `extensionStatuses` | `true` | Extension `ctx.ui.setStatus()` output (separate row by default), including MCP status |
+| `extensionStatusesInMainRow` | `false` | Places `ctx.ui.setStatus()` items in row 2 after the model (including the bottom border in `inlineFooter` mode) instead of rendering a separate status row; truncated/dropped tail-first on narrow widths, and hidden when `extensionStatuses` is `false` |
 | `extensionSegments` | `true` | Segments injected into the main rows via the [footer event API](./footer-segments.md) |
 | `capitalizeProviderName` | `true` | Capitalizes the first letter of the provider name (`false` preserves original casing) |
 | `nerdIconSpacing` | `false` | Adds one extra space cell after Nerd Font icons, including runtime icons |
@@ -154,6 +156,7 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 几点交互说明：
 
 - **紧凑显示扩展工具**仅在**工具视图**设为**紧凑**时显示；切回**原生**后会隐藏，但不会丢弃原有开关状态。
+- **合并到模型旁**仅在**扩展状态行**开启时显示；关闭**扩展状态行**后会隐藏该子项，但不会丢弃原有开关状态。
 - 切换总开关**启用**后，界面的挂载或卸载会延迟到关闭设置窗口时执行。
 - 旧版配置文件可直接沿用，无需手动迁移。
 
@@ -163,7 +166,7 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 | --- | --- | --- |
 | `enabled` | `true` | `pi-open-tui` 总开关 |
 | `header` | `true` | 替换顶部信息栏；关闭后将位置留给 Pi 或其他扩展 |
-| `inlineFooter` | `false` | 将两条主底栏嵌入兼容输入框的上下边框（扩展状态行仍独立显示） |
+| `inlineFooter` | `false` | 将两条主底栏嵌入兼容输入框的上下边框（除非同时开启 `footerSegments.extensionStatusesInMainRow`，否则扩展状态行仍独立显示） |
 | `copyButtons` | `true` | 全屏模式下在代码块、用户消息和非空输入草稿上显示 `[Copy]` 按钮 |
 | `settingsLanguage` | `"en"` | `"en"` 或 `"zh"`，切换 `/open-tui` 界面的语言 |
 | `cursorStyle` | `"block"` | `"block"`、`"bar"`、`"barBlink"`、`"underline"` 或 `"underlineBlink"`（非块状样式需要终端支持光标形状控制） |
@@ -212,7 +215,8 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 | `tokens` | `true` | 会话累计输入/输出 Token，以及最新助手回复的缓存命中率 |
 | `cost` | `true` | Pi 上报的会话累计费用 |
 | `liveTps` | `true` | 工作计时器旁显示的实时流式速度估算 |
-| `extensionStatuses` | `true` | 独立的 `ctx.ui.setStatus()` 状态行（包含 MCP 状态） |
+| `extensionStatuses` | `true` | 扩展的 `ctx.ui.setStatus()` 状态显示（默认为独立状态行，包含 MCP 状态） |
+| `extensionStatusesInMainRow` | `false` | 将 `ctx.ui.setStatus()` 条目并入第 2 行模型名之后（含 `inlineFooter` 模式的底边框），不再渲染独立状态行；空间不足时从尾部优先截断或隐藏，`extensionStatuses` 关闭时同样隐藏 |
 | `extensionSegments` | `true` | 扩展通过[底栏事件接口](./footer-segments.md)注入主底栏的片段 |
 | `capitalizeProviderName` | `true` | 将服务商名称首字母大写；关闭则保留原始大小写 |
 | `nerdIconSpacing` | `false` | 在 Nerd Font 图标后额外留一格空隙（含运行环境图标） |
@@ -281,6 +285,7 @@ The complete default configuration is shared by both language references. Set `s
     "liveTps": true,
     "extensionSegments": true,
     "extensionStatuses": true,
+    "extensionStatusesInMainRow": false,
     "capitalizeProviderName": true,
     "nerdIconSpacing": false
   },

@@ -910,6 +910,7 @@ test("provides inline footer content without duplicating native rows", () => {
 	const { component, config, handle } = footerFixture({
 		sessionName: "session-title",
 		state: { git: { ...emptyGitStatus(), branch: "main" } },
+		statuses: () => new Map([["cache", "59m"]]),
 		hooks: { canEmbedInEditor: () => canEmbed },
 	});
 
@@ -934,12 +935,15 @@ test("provides inline footer content without duplicating native rows", () => {
 	assert.equal(visibleWidth(handle.renderInline(visibleWidth(narrow.bottom.right) + 1)!.bottom.left), 0);
 
 	config.inlineFooter = true;
+	assert.deepEqual(component.render(100), ["& 59m"]);
+	config.footerSegments.extensionStatusesInMainRow = true;
+	assert.match(handle.renderInline(100)!.bottom.left, /gpt-5 · 59m/);
 	assert.deepEqual(component.render(40), []);
 	canEmbed = false;
 	const fallback = component.render(100).map(stripAnsi);
 	assert.equal(fallback.length, 2);
 	assert.match(fallback[0]!, /main/);
-	assert.match(fallback[1]!, /gpt-5/);
+	assert.match(fallback[1]!, /gpt-5 · 59m/);
 	canEmbed = true;
 	assert.deepEqual(component.render(100), []);
 });
@@ -1417,7 +1421,7 @@ test("ASCII footer renders icons as semantic labels", () => {
 		},
 	}];
 	let extensionStatusReads = 0;
-	const { component, config } = footerFixture({
+	const { component, config, handle } = footerFixture({
 		cwd: () => "C:\\work\\project", entries, contextTokens: 250, effort: "high",
 		state: {
 			git: { ...emptyGitStatus(), branch: "main", modified: 2 },
@@ -1451,9 +1455,13 @@ test("ASCII footer renders icons as semantic labels", () => {
 	assert.equal(extensionStatusReads, 1);
 
 	config.footerSegments.extensionStatuses = false;
-	const hiddenOutput = component.render(160);
-	assert.equal(hiddenOutput.length, 2);
-	assert.doesNotMatch(hiddenOutput.join("\n"), /goal active/);
+	for (const inMainRow of [false, true]) {
+		config.footerSegments.extensionStatusesInMainRow = inMainRow;
+		const hiddenOutput = component.render(160);
+		assert.equal(hiddenOutput.length, 2);
+		assert.doesNotMatch(hiddenOutput.join("\n"), /goal active/);
+		assert.doesNotMatch(handle.renderInline(160)!.bottom.left, /goal active/);
+	}
 	assert.equal(extensionStatusReads, 1);
 });
 
@@ -1599,6 +1607,32 @@ test("status sanitising removes complete string control sequences", () => {
 		assert.equal(sanitizeStatusPreservingStyles(`before${control}after`), "before after");
 	}
 	assert.equal(sanitizeStatusPreservingStyles("before\x1bPunterminated"), "before");
+});
+
+test("status rows ignore empty entries and isolate styled text in the model row", () => {
+	const statuses = new Map([
+		["a", "\x1b[31m\x1b[0m"],
+		["b", " \n\t "],
+	]);
+	const { component, config } = footerFixture({ statuses: () => statuses, theme: styledTheme });
+	assert.equal(component.render(160).length, 2);
+	config.footerSegments.extensionStatusesInMainRow = true;
+	const emptyMainRow = component.render(160).map(stripAnsi);
+	assert.equal(emptyMainRow.length, 2);
+	assert.match(emptyMainRow[1]!, /gpt-5 +↑/);
+	config.footerSegments.extensionStatusesInMainRow = false;
+	statuses.set("z", "idle");
+	statuses.set("c", "\x1b[35mready\x1b[2J");
+	const separate = component.render(160).map(stripAnsi);
+	assert.equal(separate.length, 3);
+	assert.equal(separate[2], "& ready | idle");
+
+	config.footerSegments.extensionStatusesInMainRow = true;
+	const rows = component.render(160);
+	assert.equal(rows.length, 2);
+	assert.match(stripAnsi(rows[1]!), /gpt-5 · ready · idle +↑/);
+	assert.match(rows[1]!, /\x1b\[35mready\x1b\[0m/);
+	assert.ok(!rows[1]!.includes("\x1b[2J"));
 });
 
 test("status line keeps the colours set by extensions", () => {

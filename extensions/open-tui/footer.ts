@@ -232,20 +232,23 @@ function renderStatusText(theme: Theme, status: string): string {
 	return `${status}${ANSI_RESET}`;
 }
 
+function collectExtensionStatuses(footerData: FooterDataLike) {
+	return Array.from(footerData.getExtensionStatuses())
+		.sort(([a], [b]) => a.localeCompare(b))
+		.map(([key, text]) => ({ key, text: sanitizeStatusPreservingStyles(text) }))
+		.filter(({ text }) => visibleWidth(text) > 0);
+}
+
 function renderExtensionStatusLines(
 	theme: Theme,
-	extensionStatuses: ReadonlyMap<string, string>,
+	statuses: readonly { text: string }[],
 	glyphs: IconGlyphs,
 	width: number,
 ): string[] {
-	const statuses = Array.from(extensionStatuses.entries())
-		.sort(([a], [b]) => a.localeCompare(b))
-		.map(([, text]) => sanitizeStatusPreservingStyles(text))
-		.filter((text) => text.length > 0);
 	if (statuses.length === 0) return [];
 
 	const separator = ` ${theme.fg("dim", "|")} `;
-	const statusText = statuses.map((status) => renderStatusText(theme, status)).join(separator);
+	const statusText = statuses.map(({ text }) => renderStatusText(theme, text)).join(separator);
 	const line = `${theme.fg("mdLink", glyphs.extensions)} ${statusText}`;
 	return wrapTextWithAnsi(line, width);
 }
@@ -551,6 +554,18 @@ function renderFooterContent(
 	builtins.model = { text: modelBlock, priority: 0 };
 	builtins.tokens = { text: stats.tokens, priority: 2 };
 	builtins.cost = { text: stats.cost, priority: 1 };
+	const statuses = segments.extensionStatuses ? collectExtensionStatuses(footerData) : [];
+	if (segments.extensionStatusesInMainRow) {
+		for (const [index, status] of statuses.entries()) {
+			contributions.push({
+				...status,
+				position: { after: "model" },
+				order: index,
+				// Shed the tail first, strictly inside (-3, -2) so explicit segments down to -2 survive first.
+				priority: -2 - (index + 1) / (statuses.length + 1),
+			});
+		}
+	}
 	const contributedBottom = fitContributedRow(2, "plain", builtins, contributions, width, theme);
 	const inlineBottom = contributedBottom ?? fitInlineLine(modelBlock, statsBlock, width, theme);
 	const line2 = contributedBottom
@@ -558,9 +573,9 @@ function renderFooterContent(
 		: alignRight(inlineBottom.left, inlineBottom.right, width, theme);
 	const mainLines: [string, string] = [line1, line2]
 		.map((line) => truncateToWidth(line, width, theme.fg("dim", "..."))) as [string, string];
-	const extensionLines = segments.extensionStatuses
-		? renderExtensionStatusLines(theme, footerData.getExtensionStatuses(), glyphs, width)
-		: [];
+	const extensionLines = segments.extensionStatusesInMainRow
+		? []
+		: renderExtensionStatusLines(theme, statuses, glyphs, width);
 	return { mainLines, inlineLines: { top: inlineTop, bottom: inlineBottom }, extensionLines };
 }
 

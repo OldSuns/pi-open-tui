@@ -77,6 +77,7 @@ const COPY = {
 			tokens: "Session tokens",
 			cost: "Session cost",
 			extensionStatuses: "Extension status line",
+			extensionStatusesInMainRow: "Inline beside model",
 			extensionSegments: "Extension footer segments",
 			capitalizeProviderName: "Capitalize provider name",
 			nerdIconSpacing: "Extra space after Nerd icons",
@@ -137,6 +138,7 @@ const COPY = {
 			tokens: "会话 Token",
 			cost: "会话费用",
 			extensionStatuses: "扩展状态行",
+			extensionStatusesInMainRow: "合并到模型旁",
 			extensionSegments: "扩展底栏片段",
 			capitalizeProviderName: "提供商名称首字母大写",
 			nerdIconSpacing: "Nerd 图标后额外留空",
@@ -296,6 +298,9 @@ function buildSegmentsItems(config: OpenTuiConfig, copy: SettingsCopy): SettingG
 			label: copy.sections.other,
 			items: [
 				{ id: "extensionStatuses", label: copy.labels.extensionStatuses, currentValue: flag(segs.extensionStatuses) },
+				...(segs.extensionStatuses ? [
+					{ id: "extensionStatusesInMainRow", label: `  ${copy.labels.extensionStatusesInMainRow}`, currentValue: flag(segs.extensionStatusesInMainRow) },
+				] : []),
 				{ id: "extensionSegments", label: copy.labels.extensionSegments, currentValue: flag(segs.extensionSegments) },
 				{ id: "capitalizeProviderName", label: copy.labels.capitalizeProviderName, currentValue: flag(segs.capitalizeProviderName) },
 				{ id: "nerdIconSpacing", label: copy.labels.nerdIconSpacing, currentValue: flag(segs.nerdIconSpacing) },
