@@ -255,7 +255,7 @@ test("toggles live TPS from the Footer tab", async () => {
 
 	settings.press("\t", 2);
 	settings.press("\x1b[B", 9);
-	assert.match(selectedLine(settings.component), /Live TPS/);
+	assert.match(selectedLine(settings.component), /Live speed \(TPS\)/);
 
 	settings.component.handleInput("\r");
 	assert.equal(settings.getConfig().footerSegments.liveTps, false);
@@ -266,24 +266,25 @@ test("configures telemetry from its own tab", async () => {
 	const settings = await openSettings();
 
 	settings.press("\t", 3);
-	assert.match(selectedLine(settings.component), /Enabled/);
+	assert.match(selectedLine(settings.component), /Enable run stats/);
 
 	settings.component.handleInput("\r");
 	assert.equal(settings.getConfig().telemetry.enabled, false);
 	settings.component.handleInput("\x1b[B");
+	assert.match(selectedLine(settings.component), /Output speed \(TPS\)/);
 	settings.component.handleInput("\r");
 	assert.equal(settings.getConfig().telemetry.tps, false);
 });
 
 test("supports localized settings and keyboard shortcuts", async () => {
 	const settings = await openSettings();
-	assert.match(settings.component.render(80).join("\n"), /Open TUI Settings.*General.*Language/s);
+	assert.match(settings.component.render(80).join("\n"), /Open TUI Settings.*General.*Settings language/s);
 
 	settings.press("\x1b[B", 2);
 	settings.component.handleInput(" ");
 	assert.equal(settings.getConfig().settingsLanguage, "zh");
-	assert.match(settings.component.render(80).join("\n"), /Open TUI 设置.*常规.*语言.*简体中文/s);
-	assert.match(selectedLine(settings.component), /语言/);
+	assert.match(settings.component.render(80).join("\n"), /Open TUI 设置.*常规.*界面语言.*简体中文/s);
+	assert.match(selectedLine(settings.component), /界面语言/);
 
 	const reopened = await openSettings(structuredClone(settings.getConfig()));
 	assert.match(reopened.component.render(80).join("\n"), /Open TUI 设置.*简体中文/s);
@@ -294,21 +295,26 @@ test("supports localized settings and keyboard shortcuts", async () => {
 	reopened.component.handleInput("\x1b[B");
 	reopened.component.handleInput("\r");
 	reopened.component.handleInput("\r");
-	assert.match(selectedLine(reopened.component), /竖线（闪）/);
+	assert.match(selectedLine(reopened.component), /闪烁竖线/);
 	reopened.component.handleInput("\r");
 	reopened.component.handleInput("\r");
-	assert.match(selectedLine(reopened.component), /下划线（闪）/);
+	assert.match(selectedLine(reopened.component), /闪烁下划线/);
+	reopened.component.handleInput("\x1b[C");
+	reopened.component.handleInput("\x1b[C");
+	assert.match(reopened.component.render(80).join("\n"), /\[运行统计\].*启用运行统计.*输出速度（TPS）.*首字延迟（TTFT）/s);
 	reopened.component.handleInput("\x1b[D");
-	assert.match(selectedLine(reopened.component), /语言/);
+	reopened.component.handleInput("\x1b[D");
+	reopened.component.handleInput("\x1b[D");
+	assert.match(selectedLine(reopened.component), /界面语言/);
 	reopened.component.handleInput("q");
 	assert.equal(reopened.isClosed(), true);
 });
 
 test("configures inline footer from General settings", async () => {
 	const settings = await openSettings();
-	// Headers are skipped: Enabled → Header → Language → Thinking peek → Copy buttons → Tool view → Footer in editor border.
+	// Headers are skipped: Enable Open TUI → Custom header → Settings language → Thinking peek → Copy buttons → Tool style → Embed footer in border.
 	settings.press("\x1b[B", 6);
-	assert.match(selectedLine(settings.component), /Footer in editor border/);
+	assert.match(selectedLine(settings.component), /Embed footer in border/);
 	settings.component.handleInput(" ");
 	assert.equal(settings.getConfig().inlineFooter, true);
 });
@@ -316,9 +322,9 @@ test("configures inline footer from General settings", async () => {
 test("toggles copy buttons from General settings", async () => {
 	const settings = await openSettings();
 	assert.equal(settings.getConfig().copyButtons, true);
-	// Enabled → Header → Language → Thinking peek → Copy buttons
+	// Enable Open TUI → Custom header → Settings language → Thinking peek → Copy buttons (fullscreen)
 	settings.press("\x1b[B", 4);
-	assert.match(selectedLine(settings.component), /Copy buttons/);
+	assert.match(selectedLine(settings.component), /Copy buttons \(fullscreen\)/);
 	settings.component.handleInput(" ");
 	assert.equal(settings.getConfig().copyButtons, false);
 });
@@ -327,12 +333,12 @@ test("toggling tool view settings keeps the other tool view options", async () =
 	const config = structuredClone(DEFAULT_CONFIG);
 	config.toolView.exclude = ["subagent_wait"];
 	const settings = await openSettings(config);
-	// Enabled → Header → Language → Thinking peek → Copy buttons → Tool view
+	// Enable Open TUI → Custom header → Settings language → Thinking peek → Copy buttons (fullscreen) → Tool style
 	for (let i = 0; i < 5; i++) settings.component.handleInput("\x1b[B");
-	assert.match(selectedLine(settings.component), /Tool view/);
+	assert.match(selectedLine(settings.component), /Tool style/);
 	settings.component.handleInput(" ");
 	settings.component.handleInput("\x1b[B");
-	assert.match(selectedLine(settings.component), /Compact extension tools/);
+	assert.match(selectedLine(settings.component), /Extension & MCP tools/);
 	settings.component.handleInput(" ");
 	assert.equal(settings.getConfig().toolView.extensionTools, true);
 	assert.deepEqual(settings.getConfig().toolView, { mode: "compact", extensionTools: true, exclude: ["subagent_wait"] });
@@ -378,7 +384,7 @@ test("toggles the header without resetting a disabled slot and warns when persis
 	void command?.("", ctx);
 	assert.ok(settings);
 	settings.handleInput("\x1b[B");
-	assert.match(selectedLine(settings), /Override header/);
+	assert.match(selectedLine(settings), /Custom header/);
 	settings.handleInput(" ");
 	assert.equal(notifications.length, 0);
 	rmSync(join(agentDir, "open-tui.json"));
@@ -408,25 +414,25 @@ test("configures the extension status line and model-row option with Space", asy
 	settings.component.handleInput("\x1b[C");
 	settings.component.handleInput("\x1b[C");
 	for (let i = 0; i < 12; i++) settings.component.handleInput("\x1b[B");
-	assert.match(selectedLine(settings.component), /Extension status line/);
+	assert.match(selectedLine(settings.component), /Extension statuses/);
 
 	settings.component.handleInput("\x1b[B");
-	assert.match(selectedLine(settings.component), /Inline beside model/);
+	assert.match(selectedLine(settings.component), /Show beside model/);
 	settings.component.handleInput(" ");
 	assert.equal(settings.getConfig().footerSegments.extensionStatusesInMainRow, true);
-	assert.match(selectedLine(settings.component), /Inline beside model.*On/);
+	assert.match(selectedLine(settings.component), /Show beside model.*On/);
 
 	settings.component.handleInput("\x1b[A");
-	assert.match(selectedLine(settings.component), /Extension status line/);
+	assert.match(selectedLine(settings.component), /Extension statuses/);
 	settings.component.handleInput(" ");
 	assert.equal(settings.getConfig().footerSegments.extensionStatuses, false);
 	assert.equal(settings.getConfig().footerSegments.extensionStatusesInMainRow, true);
-	assert.doesNotMatch(settings.component.render(80).join("\n"), /Inline beside model/);
+	assert.doesNotMatch(settings.component.render(80).join("\n"), /Show beside model/);
 
 	settings.component.handleInput(" ");
 	assert.equal(settings.getConfig().footerSegments.extensionStatuses, true);
 	settings.component.handleInput("\x1b[B");
-	assert.match(selectedLine(settings.component), /Inline beside model.*On/);
+	assert.match(selectedLine(settings.component), /Show beside model.*On/);
 });
 
 // Width, height, and localization.

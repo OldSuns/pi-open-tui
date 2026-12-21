@@ -243,7 +243,7 @@ const anchors: readonly FooterBuiltinSegment[] = [
 
 test("real Pi fits setStatus entries after model contributions and trims the tail first", async () => {
 	await withHost(true, async ({ current, footer, frame, publish, toggle }) => {
-		await toggle("Footer", "Inline beside model");
+		await toggle("Footer", "Show beside model");
 		const builtins = stripAnsi(footer()[1]!).trim().replace(/ {2,}/, " ");
 		const baseWidth = visibleWidth(builtins);
 		publish({ key: "plugin", position: { after: "model" }, text: "PLUGIN" });
@@ -264,9 +264,9 @@ test("real Pi fits setStatus entries after model contributions and trims the tai
 		assert.match(modelRow(" · PLUGIN"), / · PLUGIN ↑/);
 		assert.equal(modelRow(""), builtins);
 
-		await toggle("Footer", "Extension footer segments");
+		await toggle("Footer", "Extension custom items");
 		assert.match(modelRow(" · FIRST · TRAILING"), /unknown · FIRST · TRAILING /);
-		await toggle("General", "Footer in editor border");
+		await toggle("General", "Embed footer in border");
 		assert.deepEqual(footer(), []);
 		const bottom = frame().map(stripAnsi).find((line) => line.startsWith("╰"));
 		assert.match(bottom!, /unknown · FIRST · TRAILING /);
@@ -283,7 +283,7 @@ test("real Pi fits contributions beside adaptive Git identity and status", async
 		});
 	};
 	await withHost(true, async ({ footer, frame, toggle, publish }) => {
-		await toggle("Footer", "CWD");
+		await toggle("Footer", "Working directory");
 		await toggle("Footer", "Git branch");
 		await toggle("Footer", "Git status");
 		const deadline = performance.now() + 10_000;
@@ -294,7 +294,7 @@ test("real Pi fits contributions beside adaptive Git identity and status", async
 		const status = stripAnsi(footer(240)[0]!).match(/\[\?\d+\]/)![0];
 		publish({ key: "review:cpu", position: { row: 1, side: "right" }, text: "CPU 10%", priority: 5 });
 		for (const inline of [false, true]) {
-			if (inline) await toggle("General", "Footer in editor border");
+			if (inline) await toggle("General", "Embed footer in border");
 			const row = (budget: number) => stripAnsi(inline ? frame(budget + 9)[0]! : footer(budget)[0]!);
 			assert.ok(row(120).includes(branch), row(120));
 			assert.ok(!row(40).includes(branch), row(40));
@@ -342,11 +342,11 @@ test("real Pi skips hidden runtime probes and refreshes when the footer is enabl
 		await toggle("Footer", "Project runtime");
 		await assertRuntime(1);
 
-		await toggle("General", "Enabled");
+		await toggle("General", "Enable Open TUI");
 		clearRuntimeCache();
 		await runtime.session.reload({ beforeSessionStart: async () => host.resetExtensionUI() });
 		assert.equal(probes().length, 1, "a disabled extension does not probe on reload");
-		await toggle("General", "Enabled");
+		await toggle("General", "Enable Open TUI");
 		await assertRuntime(2);
 	}, [projectMarker]);
 });
@@ -382,7 +382,7 @@ for (const contributorFirst of [false, true]) {
 				...pair("runtime"), ...pair("timer"), "[1le]", "[1rs]", ...pair("context"), "[1re]",
 			]);
 			assertOrder(plain[1]!, ["[2ls]", ...pair("model"), "[2le]", "[2rs]", ...pair("tokens"), ...pair("cost"), "[2re]"]);
-			await toggle("General", "Footer in editor border");
+			await toggle("General", "Embed footer in border");
 			assert.equal(lifecycle(), token, "changing presentation must not replace the lifecycle");
 			const embedded = frame(1200).map(stripAnsi);
 			assertOrder(embedded[0]!, [
@@ -397,7 +397,7 @@ for (const contributorFirst of [false, true]) {
 				for (const line of frame(width)) assert.ok(visibleWidth(line) <= width, `inline width ${width}`);
 			}
 			for (const key of keys) remove(key);
-			await toggle("General", "Footer in editor border");
+			await toggle("General", "Embed footer in border");
 			assert.deepEqual(footer(600), baseline, "removing all contributions restores the exact existing rows");
 
 			const status = `host=${hostname()}`;
@@ -499,7 +499,7 @@ for (const tuiMode of ["regular", "fullscreen"] as const) {
 			assert.deepEqual(queryUpdates, [], "the example extension deduplicates state announcements");
 			const originalLifecycle = lifecycle();
 			const originalText = text;
-			await toggle("Footer", "Extension footer segments");
+			await toggle("Footer", "Extension custom items");
 			assert.equal((await readConfig()).footerSegments.extensionSegments, false);
 			assert.equal(lifecycle(), originalLifecycle);
 			await writeFile(join(directory, "process-versions.json"), JSON.stringify(process.versions), "utf8");
@@ -508,11 +508,11 @@ for (const tuiMode of ["regular", "fullscreen"] as const) {
 			assert.equal(footer(320).length, 2, "hidden live updates do not reactivate separate status fallbacks");
 			assert.doesNotMatch(stripAnsi(footer(320).join("\n")), /\[directory-files-contribution\]/);
 			assert.doesNotMatch(stripAnsi(footer(320)[1]!), /RAM \d+(?:\.\d+)?(?:\/|%)/);
-			await toggle("Footer", "Extension footer segments");
+			await toggle("Footer", "Extension custom items");
 			assert.equal(lifecycle(), originalLifecycle);
 			assertContributions();
 
-			await toggle("General", "Footer in editor border");
+			await toggle("General", "Embed footer in border");
 			assert.equal(lifecycle(), originalLifecycle);
 			assert.equal(footer(320).length, 0);
 			current().ctx!.ui.setEditorText(await readFile(new URL("../README.md", import.meta.url), "utf8"));
@@ -548,13 +548,13 @@ for (const tuiMode of ["regular", "fullscreen"] as const) {
 			}
 			host.clearStatusIndicator();
 			current().ctx!.ui.setEditorText("");
-			await toggle("General", "Footer in editor border");
+			await toggle("General", "Embed footer in border");
 			assertContributions();
 			const pendingDirectory = readdir(directory);
-			await toggle("General", "Enabled");
+			await toggle("General", "Enable Open TUI");
 			assert.equal(current().state.available, false);
 			assert.match(stripAnsi(footer(320).join("\n")), /RAM /, "the example extension restores its status fallback");
-			await toggle("General", "Enabled");
+			await toggle("General", "Enable Open TUI");
 			assert.notEqual(lifecycle(), originalLifecycle);
 			const staleText = `Files ${(await pendingDirectory).length} ${directoryContributionMarker}`;
 			publish({ key, position: { after: "cost" }, text: staleText }, originalLifecycle);
@@ -584,7 +584,7 @@ for (const tuiMode of ["regular", "fullscreen"] as const) {
 			assert.equal(current().state.available, false);
 			const statuses = [...host.footerDataProvider.getExtensionStatuses().values()].join("\n");
 			assert.match(statuses, /RAM /, "the example extension restores fallback when another extension takes the footer");
-			await toggle("General", "Enabled");
+			await toggle("General", "Enable Open TUI");
 			assert.ok(stripAnsi(footer().join("\n")).includes(replacementText), "cleanup preserves the new footer owner");
 		}, [memoryExtension], tuiMode);
 	});

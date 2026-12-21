@@ -23,16 +23,16 @@ Run `/open-tui` to configure the extension interactively. Options are grouped in
 | --- | --- |
 | General | Extension, Interface, Messages & tools, Footer |
 | Appearance | Icons, Editor |
-| Footer | Location, Git, Runtime, Usage, Other |
-| Telemetry | Enabled (standalone master switch), Measurements |
+| Footer | Basics, Git, Live status, Usage, Other |
+| Run stats | Enable run stats (standalone master switch), Metrics |
 
 **Navigation**: `Tab` / `Shift+Tab` or `←` / `→` switches tabs; `↑` / `↓` or `Page Up` / `Page Down` moves between options; `Enter` / `Space` toggles or cycles a value; `Esc` / `q` closes the dialog. Dim section headings take up rows for readability (and count toward scroll position) but aren't selectable.
 
 A few behaviors worth noting:
 
-- **Compact extension tools** only appears when **Tool view** is set to **Compact**. Switching back to **Native** hides the row without resetting its saved value.
-- **Inline beside model** only appears when **Extension status line** is enabled. Turning off **Extension status line** hides the child row without resetting its saved value.
-- Toggling the master **Enabled** switch installs or removes the UI once you close the dialog.
+- **Extension & MCP tools** only appears when **Tool style** is set to **Compact**. Switching back to **Native** hides the row without resetting its saved value.
+- **Show beside model** only appears when **Extension statuses** is enabled. Turning off **Extension statuses** hides the child row without resetting its saved value.
+- Toggling the master **Enable Open TUI** switch installs or removes the UI once you close the dialog.
 - Existing config files are forward-compatible and need no manual migration.
 
 ### General options
@@ -125,7 +125,7 @@ Live streaming speed in the footer is controlled separately by `footerSegments.l
 
 Because `auto` only checks the terminal environment and never inspects installed fonts, select a Nerd Font in your terminal profile if icons render as boxes—or switch to `unicode` / `ascii`. When connecting over SSH from a terminal that has a Nerd Font installed, set `icons.mode` to `"nerd"` explicitly.
 
-If wide Nerd Font glyphs overlap the text immediately after them, enable **Footer → Other → Extra space after Nerd icons** (`footerSegments.nerdIconSpacing`). This applies to both regular and inline footers while leaving Unicode/ASCII icons and compact Git status flags untouched. Kitty users can alternatively add `narrow_symbols U+E000-U+F8FF 1` to `kitty.conf`.
+If wide Nerd Font glyphs overlap the text immediately after them, enable **Footer → Other → Space after Nerd icons** (`footerSegments.nerdIconSpacing`). This applies to both regular and inline footers while leaving Unicode/ASCII icons and compact Git status flags untouched. Kitty users can alternatively add `narrow_symbols U+E000-U+F8FF 1` to `kitty.conf`.
 
 ## 简体中文
 
@@ -146,18 +146,18 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 
 | 分页 | 分组 |
 | --- | --- |
-| 常规 | 扩展、界面、消息与工具、底栏 |
+| 常规 | 总开关、界面、消息与工具、底栏 |
 | 外观 | 图标、输入框 |
-| 底栏 | 位置、Git、运行环境、用量、其他 |
-| 遥测 | 启用（独立总开关）、测量指标 |
+| 底栏 | 基础信息、Git、运行状态、用量、其他 |
+| 运行统计 | 启用运行统计（独立总开关）、统计项 |
 
 **快捷键**：`Tab` / `Shift+Tab` 或 `←` / `→` 切换分页；`↑` / `↓` 或 `Page Up` / `Page Down` 移动选项；`Enter` / `Space` 切换值；`Esc` / `q` 关闭窗口。暗色分组标题用于分隔视觉层级（会计入滚动位置），不可选中或修改。
 
 几点交互说明：
 
-- **紧凑显示扩展工具**仅在**工具视图**设为**紧凑**时显示；切回**原生**后会隐藏，但不会丢弃原有开关状态。
-- **合并到模型旁**仅在**扩展状态行**开启时显示；关闭**扩展状态行**后会隐藏该子项，但不会丢弃原有开关状态。
-- 切换总开关**启用**后，界面的挂载或卸载会延迟到关闭设置窗口时执行。
+- **包含扩展与 MCP 工具**仅在**工具显示样式**设为**紧凑**时显示；切回**原生**后会隐藏，但不会丢弃原有开关状态。
+- **显示在模型旁**仅在**其他扩展状态**开启时显示；关闭**其他扩展状态**后会隐藏该子项，但不会丢弃原有开关状态。
+- 切换总开关**启用 Open TUI** 后，界面的挂载或卸载会延迟到关闭设置窗口时执行。
 - 旧版配置文件可直接沿用，无需手动迁移。
 
 ### 常规选项
@@ -250,7 +250,7 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 
 `auto` 模式只检查终端环境，不会探测本机是否安装了字体。如果图标显示成方框，请在终端配置里选中 Nerd Font，或直接改用 `unicode` / `ascii`。通过 SSH 连接且本地客户端已配置 Nerd Font 时，可以手动设为 `nerd`。
 
-如果部分较宽的 Nerd Font 图标紧贴甚至压住后面的文字，可以开启 **底栏 → 其他 → Nerd 图标后额外留空**（`footerSegments.nerdIconSpacing`）。该项同时作用于常规和内嵌底栏，不影响 Unicode/ASCII 图标和紧凑 Git 标记。Kitty 用户也可以直接在 `kitty.conf` 中添加 `narrow_symbols U+E000-U+F8FF 1`。
+如果部分较宽的 Nerd Font 图标紧贴甚至压住后面的文字，可以开启 **底栏 → 其他 → Nerd 图标后加空格**（`footerSegments.nerdIconSpacing`）。该项同时作用于常规和内嵌底栏，不影响 Unicode/ASCII 图标和紧凑 Git 标记。Kitty 用户也可以直接在 `kitty.conf` 中添加 `narrow_symbols U+E000-U+F8FF 1`。
 
 ## Default JSON
 
