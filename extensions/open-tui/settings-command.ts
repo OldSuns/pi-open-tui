@@ -138,7 +138,7 @@ const COPY = {
 			tokens: "会话 Token",
 			cost: "会话费用",
 			extensionStatuses: "扩展状态行",
-			extensionStatusesInMainRow: "显示在模型行",
+			extensionStatusesInMainRow: "合并到模型旁",
 			extensionSegments: "扩展底栏片段",
 			capitalizeProviderName: "提供商名称首字母大写",
 			nerdIconSpacing: "Nerd 图标后额外留空",
