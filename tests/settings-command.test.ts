@@ -411,22 +411,22 @@ test("configures the extension status line and model-row option with Space", asy
 	assert.match(selectedLine(settings.component), /Extension status line/);
 
 	settings.component.handleInput("\x1b[B");
-	assert.match(selectedLine(settings.component), /Show in model row/);
+	assert.match(selectedLine(settings.component), /Inline beside model/);
 	settings.component.handleInput(" ");
 	assert.equal(settings.getConfig().footerSegments.extensionStatusesInMainRow, true);
-	assert.match(selectedLine(settings.component), /Show in model row.*On/);
+	assert.match(selectedLine(settings.component), /Inline beside model.*On/);
 
 	settings.component.handleInput("\x1b[A");
 	assert.match(selectedLine(settings.component), /Extension status line/);
 	settings.component.handleInput(" ");
 	assert.equal(settings.getConfig().footerSegments.extensionStatuses, false);
 	assert.equal(settings.getConfig().footerSegments.extensionStatusesInMainRow, true);
-	assert.doesNotMatch(settings.component.render(80).join("\n"), /Show in model row/);
+	assert.doesNotMatch(settings.component.render(80).join("\n"), /Inline beside model/);
 
 	settings.component.handleInput(" ");
 	assert.equal(settings.getConfig().footerSegments.extensionStatuses, true);
 	settings.component.handleInput("\x1b[B");
-	assert.match(selectedLine(settings.component), /Show in model row.*On/);
+	assert.match(selectedLine(settings.component), /Inline beside model.*On/);
 });
 
 // Width, height, and localization.

@@ -243,7 +243,7 @@ const anchors: readonly FooterBuiltinSegment[] = [
 
 test("real Pi fits setStatus entries after model contributions and trims the tail first", async () => {
 	await withHost(true, async ({ current, footer, frame, publish, toggle }) => {
-		await toggle("Footer", "Show in model row");
+		await toggle("Footer", "Inline beside model");
 		const builtins = stripAnsi(footer()[1]!).trim().replace(/ {2,}/, " ");
 		const baseWidth = visibleWidth(builtins);
 		publish({ key: "plugin", position: { after: "model" }, text: "PLUGIN" });

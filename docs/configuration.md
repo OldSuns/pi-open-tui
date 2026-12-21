@@ -31,7 +31,7 @@ Run `/open-tui` to configure the extension interactively. Options are grouped in
 A few behaviors worth noting:
 
 - **Compact extension tools** only appears when **Tool view** is set to **Compact**. Switching back to **Native** hides the row without resetting its saved value.
-- **Show in model row** only appears when **Extension status line** is enabled. Turning off **Extension status line** hides the child row without resetting its saved value.
+- **Inline beside model** only appears when **Extension status line** is enabled. Turning off **Extension status line** hides the child row without resetting its saved value.
 - Toggling the master **Enabled** switch installs or removes the UI once you close the dialog.
 - Existing config files are forward-compatible and need no manual migration.
 

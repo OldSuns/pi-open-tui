@@ -77,7 +77,7 @@ const COPY = {
 			tokens: "Session tokens",
 			cost: "Session cost",
 			extensionStatuses: "Extension status line",
-			extensionStatusesInMainRow: "Show in model row",
+			extensionStatusesInMainRow: "Inline beside model",
 			extensionSegments: "Extension footer segments",
 			capitalizeProviderName: "Capitalize provider name",
 			nerdIconSpacing: "Extra space after Nerd icons",
