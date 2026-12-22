@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.1] - 2026-12-22
+
+### Added
+
+- Add a minimal tool view that folds consecutive tool calls and hidden thinking placeholders between assistant replies into a single summary line (#124).
+- Add a **Show beside model** option to display extension statuses next to the model name, including in the inline footer (#122).
+- Add blinking bar and underline cursor styles for the editor (#121).
+
+### Changed
+
+- Clarify settings menu labels and descriptions in English and Chinese (#123).
+
+### Fixed
+
+- Filter terminal control sequences from header, footer, and tool output while preserving supported status colors (#125).
+- Handle malformed tool output blocks and avoid slow trimming of long runs of trailing line breaks (#125).
+
 ## [0.4.10] - 2026-12-08
 
 ### Changed
