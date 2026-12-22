@@ -14,7 +14,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { Theme } from "@earendil-works/pi-coding-agent";
 import type { Component, TUI } from "@earendil-works/pi-tui";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { DEFAULT_CONFIG } from "../extensions/open-tui/config.ts";
 import { installFooter, shortHostname } from "../extensions/open-tui/footer.ts";
 import type { LiveTps } from "../extensions/open-tui/telemetry.ts";
@@ -28,7 +28,9 @@ import {
 	effortColor,
 	fitSegmentsByPriority,
 	formatCwd,
+	sanitizeStatus,
 	sanitizeStatusPreservingStyles,
+	sanitizeTerminalText,
 	stripAnsi,
 	truncateBranch,
 	truncatePath,
@@ -383,6 +385,11 @@ test("path helpers use explicit native separators and preserve roots", () => {
 test("cwd path truncation keeps head and tail segments", () => {
 	assert.equal(truncatePath("~/projects/pi-open-tui", 30), "~/projects/pi-open-tui");
 	assert.equal(truncatePath("~/projects/pi-open-tui", 18), "~/.../pi-open-tui");
+	const windows = "C:\\long\x1b[31m-parent\\my  \x9b2A项目\x7f\uFFF9\x07";
+	assert.equal(truncatePath(windows, 60, win32), "C:\\long-parent\\my  项目");
+	assert.equal(truncatePath(windows, 16, win32), "C:\\...\\my  项目");
+	assert.equal(truncatePath(windows, 12, win32), "C:\\...\\my...");
+	assert.equal(truncatePath("/work/\x1b]0;TITLE\x07app\x00", 20, posix), "/work/app");
 });
 
 test("cwd path truncation measures display width, not code units", () => {
@@ -1577,7 +1584,12 @@ function renderStatusLines(statuses: Map<string, string>, width = 160): string[]
 test("status sanitising keeps supported SGR colors and rejects other controls", () => {
 	assert.equal(sanitizeStatusPreservingStyles("\x1b[32mok\x1b[39m"), "\x1b[32mok\x1b[39m");
 	assert.equal(sanitizeStatusPreservingStyles("\x1b[38;5;123mcolor\x1b[0m"), "\x1b[38;5;123mcolor\x1b[0m");
-	assert.equal(sanitizeStatusPreservingStyles("\x1b[>4;2mprivate"), "private");
+	for (const control of ["\x1b[>4;2m", "\x1b[?4m", "\x1b[0 m"]) {
+		assert.equal(sanitizeStatusPreservingStyles(control + "private"), "private");
+	}
+	for (const sanitize of [sanitizeStatus, sanitizeStatusPreservingStyles]) {
+		assert.equal(sanitize("a\uFFF9b\uFFFAc\uFFFBd"), "a b c d");
+	}
 	assert.equal(sanitizeStatusPreservingStyles("\x1b]0;title\x9b31m\x07visible"), "visible");
 });
 
@@ -1609,6 +1621,123 @@ test("status sanitising removes complete string control sequences", () => {
 	assert.equal(sanitizeStatusPreservingStyles("before\x1bPunterminated"), "before");
 	assert.equal(sanitizeStatusPreservingStyles("\x1bc\x1bP+q544e\x1b\\ok"), "ok");
 	assert.equal(sanitizeStatusPreservingStyles("\x1b\x1b[32m[2Aok\x1b[0m"), "\x1b[32m[2Aok\x1b[0m");
+	// 8-bit SGR (C1 CSI 0x9B) is normalized to 7-bit ESC [ so pi-tui width/truncation never splits it.
+	const normalizedSgr = sanitizeStatusPreservingStyles("\x9b32mgreen status\x9b0m");
+	assert.equal(normalizedSgr, "\x1b[32mgreen status\x1b[0m");
+	assert.equal(/[\x80-\x9f]/.test(normalizedSgr), false);
+	assert.equal(visibleWidth(normalizedSgr), "green status".length);
+	const truncatedSgr = truncateToWidth(normalizedSgr, 8, "...");
+	assert.equal(/[\x80-\x9f]/.test(truncatedSgr), false);
+	assert.equal(stripAnsi(truncatedSgr), "green...");
+});
+
+test("footer sanitizes git branch, tag, cwd, session, runtime, and model across wide, narrow, and inline renders", (t) => {
+	// The fixture theme adds no styles. Only pi-tui's truncation resets are expected.
+	const hasUnsafeControl = (value: string) => /[\x00-\x1f\x7f-\x9f\uFFF9-\uFFFB]/.test(value.replace(/\x1b\[0m/g, ""));
+	assert.equal(sanitizeTerminalText("my  dir\x1b]0;title\x07\x9b2A\x7f\uFFF9"), "my  dir");
+
+	// Wide, narrow, and inline renders with crafted branch (including Git-valid C1 bytes), cwd with spaces, session, runtime.
+	preserveEnvironment(t, ["HOME", "USERPROFILE"]);
+	delete process.env.HOME;
+	delete process.env.USERPROFILE;
+	const { component, config, handle, state } = footerFixture({
+		cwd: () => "/work/my  dir/\x1b[31m\x1b]0;PWN\x07app\x9b2A",
+		sessionName: "sess\x9b31m\x9d0;TITLE\x9c\x7fname",
+		state: {
+			git: { ...emptyGitStatus(), branch: "feat/\x9d0;TITLE\x9c\x1b\x1b[0m[2A\x1b[31mvery-long-branch-name-for-truncation" },
+			runtime: { name: "node", version: "24.0\x1bc\x9b2A\x1b[31m" },
+		},
+	});
+	config.footerSegments.sessionName = true;
+	config.footerCwdFormat = "full";
+	for (const width of [180, 60, 35]) {
+		const rawLines = component.render(width);
+		for (const line of rawLines) {
+			assert.equal(hasUnsafeControl(line), false, `control leaked at width ${width}: ${JSON.stringify(line)}`);
+			assert.doesNotMatch(line, /PWN|TITLE/, `escape payload leaked at width ${width}: ${JSON.stringify(line)}`);
+		}
+		if (width === 180) {
+			assert.ok(rawLines[0]!.includes("/work/my  dir/app"), `cwd spaces or text lost: ${rawLines[0]}`);
+			assert.ok(rawLines[0]!.includes("feat/very-long-branch-name-for-truncation"), rawLines[0]);
+			assert.ok(rawLines[0]!.includes("sessname"), `session text lost: ${rawLines[0]}`);
+			assert.ok(rawLines[0]!.includes("24.0"), `runtime version lost: ${rawLines[0]}`);
+		}
+		const inline = handle.renderInline(width);
+		assert.ok(inline);
+		for (const part of [inline.top.left, inline.top.right, inline.bottom.left, inline.bottom.right]) {
+			assert.equal(hasUnsafeControl(part), false, `inline control leaked at width ${width}: ${JSON.stringify(part)}`);
+			assert.doesNotMatch(part, /PWN|TITLE/, `inline payload leaked at width ${width}: ${JSON.stringify(part)}`);
+		}
+	}
+	for (const format of ["auto", "basename"] as const) {
+		config.footerCwdFormat = format;
+		const expected = format === "auto" ? "/work/my  dir/app" : "app";
+		for (const row of [component.render(180)[0]!, handle.renderInline(180)!.top.right]) {
+			assert.ok(row.includes("@ " + expected), row);
+			assert.equal(hasUnsafeControl(row), false);
+			assert.doesNotMatch(row, /PWN|TITLE/);
+		}
+	}
+	config.footerSegments.cwd = false;
+	config.footerSegments.sessionName = false;
+	config.footerSegments.runtime = false;
+	config.footerSegments.context = false;
+	for (const width of [24, 16]) {
+		for (const row of [component.render(width)[0]!, handle.renderInline(width)!.top.left]) {
+			assert.match(row.trimEnd(), /^\* feat\/very.*\.\.\.$/);
+			assert.equal(hasUnsafeControl(row), false);
+			assert.doesNotMatch(row, /TITLE/);
+			assert.ok(visibleWidth(row) <= width);
+		}
+	}
+	state.git.branch = "\x9b31m";
+	assert.equal(component.render(80)[0]!.trim(), "");
+	assert.equal(handle.renderInline(80)!.top.left, "");
+
+	// Detached HEAD tag and crafted model/provider metadata are also sanitized in raw rendered output.
+	let footerFactory: NonNullable<Parameters<ExtensionContext["ui"]["setFooter"]>[0]> | undefined;
+	const ctx = {
+		model: { provider: "openai\x1b[2A", contextWindow: 1_000 },
+		ui: { setFooter(factory: typeof footerFactory) { footerFactory = factory; } },
+		sessionManager: {
+			getCwd: () => "/work/project",
+			getSessionId: () => "s",
+			getLeafId: () => null,
+			getEntries: () => [],
+			getSessionName: () => undefined,
+		},
+		getContextUsage: () => ({ tokens: 0, contextWindow: 1_000, percent: 0 }),
+	} as unknown as ExtensionContext;
+	const detachedConfig = structuredClone(DEFAULT_CONFIG);
+	detachedConfig.icons.mode = "ascii";
+	const detachedState: FooterState = {
+		git: { ...emptyGitStatus(), commit: { oid: "\x9b2Aabcdef1", detached: true, tag: "v1.0\x1b[31m\x9d0;TAG\x9c\x7f" } },
+		runtime: null,
+		workingSince: undefined,
+		lastDoneIn: undefined,
+	};
+	installFooter(
+		ctx,
+		() => detachedState,
+		() => detachedConfig,
+		() => ({ provider: "OpenAI\x9b2A\x1b[31m", model: "gpt-5\x1b]0;M\x07\x9b31m", effort: "high\x1bc" }),
+		{ setRequestRender() {}, scheduleGitRefresh() {} },
+	);
+	assert.ok(footerFactory);
+	const detachedComponent = footerFactory(
+		{ requestRender() {} } as TUI,
+		theme,
+		{ onBranchChange: () => () => {}, getExtensionStatuses: () => new Map() } as unknown as ReadonlyFooterDataProvider,
+	) as Component;
+	const detachedRaw = detachedComponent.render(160);
+	for (const line of detachedRaw) {
+		assert.equal(hasUnsafeControl(line), false, `detached/model control leaked: ${JSON.stringify(line)}`);
+		assert.doesNotMatch(line, /TAG|0;M/, `detached/model payload leaked: ${JSON.stringify(line)}`);
+	}
+	assert.ok(detachedRaw[0]!.includes("HEAD abcdef1 v1.0"), `detached tag lost: ${detachedRaw[0]}`);
+	assert.ok(detachedRaw[1]!.includes("OpenAI"), `provider lost: ${detachedRaw[1]}`);
+	assert.ok(detachedRaw[1]!.includes("gpt-5"), `model lost: ${detachedRaw[1]}`);
+	assert.ok(detachedRaw[1]!.includes("high"), `effort lost: ${detachedRaw[1]}`);
 });
 
 test("stripAnsi and truncateBranch neutralize nested CSI, 8-bit C1, DCS/SOS/PM/APC/OSC, and ESC sequences", () => {

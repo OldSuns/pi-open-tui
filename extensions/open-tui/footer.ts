@@ -21,6 +21,7 @@ import {
 	hasAnsiStyles,
 	providerColor,
 	sanitizeStatusPreservingStyles,
+	sanitizeTerminalText,
 	stressColor,
 	truncateBranch,
 	truncatePath,
@@ -73,19 +74,21 @@ function renderGitSegment(
 ): PrioritizedSegment | undefined {
 	let identity = "";
 	let compactIdentity = "";
-	const branch = segments.gitBranch ? git.branch : undefined;
+	const branch = segments.gitBranch && git.branch ? sanitizeTerminalText(git.branch) : undefined;
 	const branchPrefix = `${theme.fg("mdLink", glyphs.git)} `;
 	if (segments.gitBranch) {
-		if (git.branch) {
-			identity = branchPrefix + theme.fg("mdLink", git.branch);
-			compactIdentity = branchPrefix + theme.fg("mdLink", truncateBranch(git.branch, 20));
+		if (branch) {
+			identity = branchPrefix + theme.fg("mdLink", branch);
+			compactIdentity = branchPrefix + theme.fg("mdLink", truncateBranch(branch, 20));
 		} else if (git.commit?.detached) {
 			identity = `${theme.fg("warning", glyphs.git)} ${theme.fg("warning", "HEAD")}`;
-			if (git.commit.oid) {
-				identity += ` ${theme.fg("dim", git.commit.oid.slice(0, 7))}`;
+			const oid = git.commit.oid ? sanitizeTerminalText(git.commit.oid) : "";
+			if (oid) {
+				identity += ` ${theme.fg("dim", oid.slice(0, 7))}`;
 			}
 			compactIdentity = identity;
-			if (git.commit.oid && git.commit.tag) identity += ` ${theme.fg("dim", git.commit.tag)}`;
+			const tag = git.commit.tag ? sanitizeTerminalText(git.commit.tag) : "";
+			if (oid && tag) identity += ` ${theme.fg("dim", tag)}`;
 		}
 	}
 
@@ -154,7 +157,8 @@ function renderRuntimeSegment(
 	if (!runtime) return "";
 	const glyph = runtimeSymbol(runtime.name, iconMode);
 	const symbol = theme.fg("success", spaceIcon ? spaceFooterIcon(glyph) : glyph);
-	const version = runtime.version ? theme.fg("muted", runtime.version) : "";
+	const rawVersion = runtime.version ? sanitizeTerminalText(runtime.version) : "";
+	const version = rawVersion ? theme.fg("muted", rawVersion) : "";
 	const label = [symbol, version].filter(Boolean).join(" ");
 	return label;
 }
@@ -431,10 +435,13 @@ function renderFooterContent(
 		const maxCwd = Math.min(30, Math.max(10, Math.floor(width * 0.4)));
 		const cwd = ctx.sessionManager.getCwd();
 		const autoPath = formatCwd(cwd);
-		const basename = basenamePath(config.footerCwdFormat === "auto" ? autoPath : cwd);
+		const rawBasename = basenamePath(config.footerCwdFormat === "auto" ? autoPath : cwd);
+		const safeCwd = sanitizeTerminalText(cwd);
+		const safeAutoPath = sanitizeTerminalText(autoPath);
+		const safeBasename = sanitizeTerminalText(rawBasename);
 		const full = config.footerCwdFormat === "full";
-		const displayPath = full ? cwd : config.footerCwdFormat === "auto" ? autoPath : basename;
-		const compactPath = full ? truncatePath(cwd, maxCwd) : truncateToWidth(basename, maxCwd, "...");
+		const displayPath = full ? safeCwd : config.footerCwdFormat === "auto" ? safeAutoPath : safeBasename;
+		const compactPath = full ? truncatePath(safeCwd, maxCwd) : truncateToWidth(safeBasename, maxCwd, "...");
 		const cwdPrefix = `${theme.fg("mdLink", glyphs.cwd)} `;
 		const accent = (text: string) => theme.fg("accent", text);
 		leftParts.push({
@@ -445,16 +452,16 @@ function renderFooterContent(
 				const budget = Math.min(maxWidth, visibleWidth(current));
 				const pathWidth = budget - visibleWidth(cwdPrefix);
 				if (pathWidth <= visibleWidth(ellipsis)) {
-					return truncateToWidth(`${cwdPrefix}${accent(full ? cwd : basename)}`, budget, ellipsis);
+					return truncateToWidth(`${cwdPrefix}${accent(full ? safeCwd : safeBasename)}`, budget, ellipsis);
 				}
-				return `${cwdPrefix}${accent(full ? truncatePath(cwd, pathWidth) : truncateToWidth(basename, pathWidth, "..."))}`;
+				return `${cwdPrefix}${accent(full ? truncatePath(safeCwd, pathWidth) : truncateToWidth(safeBasename, pathWidth, "..."))}`;
 			},
 		});
 		inlineTopRightParts.push(leftParts.at(-1)!);
 		builtins.cwd = leftParts.at(-1)!;
 	}
 	if (segments.hostname) {
-		const shortHost = shortHostname(osHostname());
+		const shortHost = sanitizeTerminalText(shortHostname(osHostname()));
 		if (shortHost) {
 			leftParts.push({
 				text: `${theme.fg("dim", glyphs.host)} ${theme.fg("accent", shortHost)}`,
@@ -464,7 +471,8 @@ function renderFooterContent(
 			builtins.hostname = leftParts.at(-1)!;
 		}
 	}
-	const sessionName = ctx.sessionManager.getSessionName();
+	const rawSessionName = ctx.sessionManager.getSessionName();
+	const sessionName = rawSessionName ? sanitizeTerminalText(rawSessionName) : "";
 	if (sessionName) {
 		const sessionPart: PrioritizedSegment = {
 			text: `${theme.fg("dim", glyphs.session)} ${theme.fg("text", truncateToWidth(sessionName, 24, theme.fg("dim", "...")))}`,
@@ -541,12 +549,14 @@ function renderFooterContent(
 
 	const modelParts: string[] = [];
 	modelParts.push(theme.fg("mdLink", glyphs.model));
-	if (meta.provider && meta.provider !== "Unknown") {
-		modelParts.push(theme.fg(providerColor(ctx.model?.provider ?? "none"), meta.provider));
+	const provider = meta.provider ? sanitizeTerminalText(meta.provider) : "";
+	if (provider && provider !== "Unknown") {
+		modelParts.push(theme.fg(providerColor(sanitizeTerminalText(ctx.model?.provider ?? "none")), provider));
 	}
-	modelParts.push(theme.fg("text", meta.model));
-	if (meta.effort && meta.effort !== "off") {
-		modelParts.push(theme.fg(effortColor(meta.effort), `${glyphs.thinking} ${meta.effort}`));
+	modelParts.push(theme.fg("text", sanitizeTerminalText(meta.model)));
+	const effort = meta.effort ? sanitizeTerminalText(meta.effort) : "";
+	if (effort && effort !== "off") {
+		modelParts.push(theme.fg(effortColor(effort), `${glyphs.thinking} ${effort}`));
 	}
 	const modelBlock = modelParts.join(theme.fg("dim", " · "));
 	const stats = renderStatsSegments(theme, totals, glyphs, segments);

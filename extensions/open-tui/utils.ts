@@ -21,6 +21,7 @@ const TERMINAL_ESCAPE_SEQUENCE_SOURCE = [
 const TERMINAL_ESCAPE_SEQUENCE = new RegExp(TERMINAL_ESCAPE_SEQUENCE_SOURCE, "g");
 const HAS_ESCAPE_OR_C1 = /[\x1b\x80-\x9f]/;
 const ORPHAN_ESCAPE_OR_C1 = /[\x1b\x80-\x9f]/g;
+const TERMINAL_CONTROL_CHARS = /[\x00-\x1f\x7f-\x9f\uFFF9-\uFFFB]/g;
 const MAX_STRIP_PASSES = 16;
 
 export function stripAnsi(text: string): string {
@@ -32,6 +33,11 @@ export function stripAnsi(text: string): string {
 		current = next;
 	}
 	return current.replace(ORPHAN_ESCAPE_OR_C1, "");
+}
+
+/** Strip escape sequences and C0/DEL/C1/annotation controls while preserving normal spaces. */
+export function sanitizeTerminalText(text: string): string {
+	return stripAnsi(text).replace(TERMINAL_CONTROL_CHARS, "");
 }
 
 export function formatCwd(cwd: string): string {
@@ -50,29 +56,34 @@ export function basenamePath(value: string, pathStyle = path): string {
 	return pathStyle.basename(value) || pathStyle.parse(value).root || value;
 }
 
+function truncatePlainText(text: string, maxLen: number): string {
+	// pi-tui can add SGR resets around the ellipsis even for plain input.
+	return stripAnsi(truncateToWidth(text, Math.max(0, maxLen), "..."));
+}
+
 /** Truncate branch names from the end so prefixes like `fix/` stay visible. */
 export function truncateBranch(branch: string, maxLen: number): string {
-	const sanitized = stripAnsi(branch).replace(/[\x00-\x1f\x7f-\x9f]/g, "");
-	return stripAnsi(truncateToWidth(sanitized, Math.max(0, maxLen), "..."));
+	return truncatePlainText(sanitizeTerminalText(branch), maxLen);
 }
 
 export function truncatePath(value: string, maxLen: number, pathStyle = path): string {
+	const sanitized = sanitizeTerminalText(value);
 	// `maxLen` is a terminal-column budget, so every comparison here must use
 	// display width. Comparing String.length let wide (CJK) paths stay wider than
 	// the budget: for a basename of 4 characters but 8 columns, `truncatePath`
 	// returned it unchanged, so fitSegmentsByPriority's `while (totalW() > maxW)`
 	// loop never made progress and livelocked the renderer at 100% CPU.
-	if (visibleWidth(value) <= maxLen) return value;
+	if (visibleWidth(sanitized) <= maxLen) return sanitized;
 	if (maxLen <= 3) return "...".slice(0, Math.max(0, maxLen));
-	const sepChar = pathStyle.sep === "/" || value.includes("/") ? "/" : "\\";
-	const root = pathStyle.parse(value).root;
-	const parts = value.slice(root.length).split(pathStyle.sep === "/" ? /\// : /[\\/]/).filter(Boolean);
-	if (parts.length <= 1) return truncateToWidth(value, maxLen, "...");
+	const sepChar = pathStyle.sep === "/" || sanitized.includes("/") ? "/" : "\\";
+	const root = pathStyle.parse(sanitized).root;
+	const parts = sanitized.slice(root.length).split(pathStyle.sep === "/" ? /\// : /[\\/]/).filter(Boolean);
+	if (parts.length <= 1) return truncatePlainText(sanitized, maxLen);
 	// Keep first segment (e.g. ~) and as many trailing segments as fit.
 	const head = root || `${parts.shift()!}${sepChar}`;
 	const prefix = `${head}...${sepChar}`;
 	const tailBudget = maxLen - visibleWidth(prefix);
-	if (tailBudget <= 3) return truncateToWidth(value, maxLen, "...");
+	if (tailBudget <= 3) return truncatePlainText(sanitized, maxLen);
 	const tail: string[] = [];
 	let tailLen = 0;
 	for (let i = parts.length - 1; i >= 0; i--) {
@@ -82,7 +93,7 @@ export function truncatePath(value: string, maxLen: number, pathStyle = path): s
 		tail.unshift(seg);
 		tailLen = nextLen;
 	}
-	return prefix + (tail.length > 0 ? tail.join(sepChar) : truncateToWidth(parts.at(-1)!, tailBudget, "..."));
+	return prefix + (tail.length > 0 ? tail.join(sepChar) : truncatePlainText(parts.at(-1)!, tailBudget));
 }
 
 export function finiteOrZero(value: unknown): number {
@@ -325,7 +336,7 @@ export function center(text: string, width: number): string {
 
 export function sanitizeStatus(text: string): string {
 	return stripAnsi(text)
-		.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+		.replace(TERMINAL_CONTROL_CHARS, " ")
 		.replace(/ +/g, " ")
 		.trim();
 }
@@ -333,7 +344,7 @@ export function sanitizeStatus(text: string): string {
 // One status token is an SGR sequence, another escape sequence, or one control
 // character. SGR carries colours. Everything else moves the cursor or rewrites
 // the terminal, so it must never reach the footer row.
-const STATUS_TOKEN = new RegExp(`${TERMINAL_ESCAPE_SEQUENCE_SOURCE}|[\\u0000-\\u001f\\u007f-\\u009f]`, "g");
+const STATUS_TOKEN = new RegExp(`${TERMINAL_ESCAPE_SEQUENCE_SOURCE}|${TERMINAL_CONTROL_CHARS.source}`, "g");
 const SGR_TOKEN = /^(?:\x1b\[|\x9b)[0-9;:]*m$/;
 const SGR_SEQUENCE = /(?:\x1b\[|\x9b)[0-9;:]*m/;
 
@@ -343,7 +354,12 @@ const SGR_SEQUENCE = /(?:\x1b\[|\x9b)[0-9;:]*m/;
  * `ctx.ui.theme.fg()`. Stripping those codes renders every status grey.
  */
 export function sanitizeStatusPreservingStyles(text: string): string {
-	const cleaned = text.replace(STATUS_TOKEN, (token) => (SGR_TOKEN.test(token) ? token : " "));
+	const cleaned = text.replace(STATUS_TOKEN, (token) => {
+		if (!SGR_TOKEN.test(token)) return " ";
+		// Normalize 8-bit C1 CSI (0x9B) SGR to 7-bit ESC [ so pi-tui's
+		// visibleWidth and truncateToWidth measure and slice styles safely.
+		return token.startsWith("\x9b") ? `\x1b[${token.slice(1)}` : token;
+	});
 	return cleaned.replace(/ {2,}/g, " ").trim();
 }
 
