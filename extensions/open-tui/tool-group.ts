@@ -85,13 +85,13 @@ function finite(value: unknown): number | undefined {
 
 function toolReader(node: Tool) {
 	let cached: ReturnType<typeof captureTool> | undefined;
-	return (ids?: Set<string>) => {
+	return (ids?: Set<string>, priorComponents?: WeakSet<object>) => {
 		const pending = node.argsPending === true;
 		if (pending) {
 			try { node.updateDisplay(); } catch { /* Keep the last committed display. */ }
 		}
 		const inCurrentRun = node.executionStarted === true || (node.isPartial === false && node.result)
-			? undefined : ids?.has(node.toolCallId);
+			? undefined : ids && ids.has(node.toolCallId) && !priorComponents?.has(node);
 		if (!pending && cached?.current(inCurrentRun)) return cached.item;
 		cached = captureTool(node, inCurrentRun, cached?.item);
 		return cached.item;
@@ -395,11 +395,12 @@ export function installToolGrouping(options: GroupingOptions) {
 	let expandedGroups = new WeakSet<object>(), expandedMembers = new WeakSet<object>();
 	let cards = new WeakMap<object, ReturnType<typeof createCard>>();
 	let currentRun: Set<string> | undefined;
+	let priorComponents: WeakSet<object> | undefined;
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let bright = true;
 	let shadow = new Container();
 	let items: TranscriptItemSnapshot[] = [];
-	type Reader = (ids?: Set<string>) => TranscriptItemSnapshot;
+	type Reader = (ids?: Set<string>, priorComponents?: WeakSet<object>) => TranscriptItemSnapshot;
 	let readers = new WeakMap<object, Reader>();
 	const slots: Reader[] = [];
 	let frame: { epoch: number; working: boolean; expanded: boolean; live: boolean } | undefined;
@@ -473,7 +474,7 @@ export function installToolGrouping(options: GroupingOptions) {
 		let dirty = frame?.epoch !== epoch || frame.working !== working || frame.expanded !== expanded || items.length !== children.length;
 		for (let i = 0; i < children.length; i++) {
 			if (items[i]?.ref !== children[i]) slots[i] = readerFor(children[i]);
-			const item = slots[i](currentRun);
+			const item = slots[i](currentRun, priorComponents);
 			if (item !== items[i]) {
 				items[i] = item;
 				dirty = true;
@@ -517,10 +518,14 @@ export function installToolGrouping(options: GroupingOptions) {
 		resetShadow();
 	}
 
+	function findChat() {
+		const tui = options.getTui();
+		return tui && findChatContainer(tui);
+	}
+
 	function ensureAttached(): boolean {
 		if (!installed || !options.isEnabled()) return false;
-		const tui = options.getTui();
-		const chat = tui && findChatContainer(tui);
+		const chat = findChat();
 		if (!chat) return false;
 		if (chat === attached) return true;
 		if (chat[PATCH_KEY]) return false;
@@ -574,6 +579,7 @@ export function installToolGrouping(options: GroupingOptions) {
 		cards = new WeakMap();
 		readers = new WeakMap();
 		currentRun = undefined;
+		priorComponents = undefined;
 	}
 
 	ensureAttached();
@@ -589,9 +595,12 @@ export function installToolGrouping(options: GroupingOptions) {
 		},
 		beginRun() {
 			currentRun = new Set();
+			// IDs can repeat across runs, even if grouping is enabled only after the new run starts.
+			priorComponents = new WeakSet((attached ?? findChat())?.children);
 			epoch++;
 		},
 		endRun() {
+			priorComponents = undefined;
 			if (!currentRun?.size) return;
 			currentRun.clear();
 			epoch++;
