@@ -663,3 +663,90 @@ test("fullscreen TuiAltScreen ScrollView routes scrolled mouse clicks to folded 
 
 	grouping.cleanup();
 });
+
+test("live group shares the 3-line shell tail budget across concurrent running shells", () => {
+	const { tui, chatContainer } = createFakeTui();
+	const grouping = installToolGrouping({
+		getTui: () => tui,
+		getTheme: () => plainTheme,
+		getGlyphs: unicodeGlyphs,
+		isEnabled: () => true,
+		isAgentWorking: () => true,
+		getToolsExpanded: () => false,
+	});
+	grouping.beginRun();
+
+	for (let i = 1; i <= 5; i++) {
+		grouping.noteRunToolCall(`sh-${i}`);
+		chatContainer.addChild(makeTool(tui, "bash", `sh-${i}`, { command: `cmd-${i}` }, {
+			executionStarted: true,
+			partialResult: { content: [{ type: "text", text: `s${i}-a\ns${i}-b\ns${i}-c\n` }] },
+		}));
+	}
+
+	const lines = chatContainer.render(100).map(stripAnsi);
+	const outputLines = lines.filter((line) => /\bs[1-5]-[a-c]\b/.test(line));
+	assert.equal(outputLines.length, 3, `expected at most 3 live shell tail lines across group, got:\n${lines.join("\n")}`);
+	assert.ok(outputLines.some((line) => line.includes("s5-c")));
+	assert.ok(outputLines.some((line) => line.includes("s4-c")));
+	assert.ok(outputLines.some((line) => line.includes("s3-c")));
+
+	// With 2 concurrent shells (3 lines each), the newest gets 2 lines and the earlier gets its latest 1 line.
+	chatContainer.children.length = 0;
+	for (let i = 1; i <= 2; i++) {
+		grouping.noteRunToolCall(`two-${i}`);
+		chatContainer.addChild(makeTool(tui, "bash", `two-${i}`, { command: `two-${i}` }, {
+			executionStarted: true,
+			partialResult: { content: [{ type: "text", text: `t${i}-1\nt${i}-2\nt${i}-3\n` }] },
+		}));
+	}
+	const twoLines = chatContainer.render(100).map(stripAnsi);
+	const twoOutput = twoLines.filter((line) => /\bt[12]-[123]\b/.test(line));
+	assert.equal(twoOutput.length, 3);
+	assert.ok(twoOutput.some((line) => line.includes("t1-3")));
+	assert.ok(twoOutput.some((line) => line.includes("t2-2")));
+	assert.ok(twoOutput.some((line) => line.includes("t2-3")));
+
+	grouping.cleanup();
+});
+
+test("settled group mixing untimed historical tools with timed live tools omits duration", () => {
+	const { tui, chatContainer } = createFakeTui();
+	let working = false;
+	const grouping = installToolGrouping({
+		getTui: () => tui,
+		getTheme: () => plainTheme,
+		getGlyphs: unicodeGlyphs,
+		isEnabled: () => true,
+		isAgentWorking: () => working,
+		getToolsExpanded: () => false,
+	});
+
+	// Historical completed tool (no startedAt/endedAt).
+	const historical = makeTool(tui, "read", "hist-1", { path: "/repo/old.ts" }, {
+		finalResult: { content: [{ type: "text", text: "old" }] },
+	});
+	chatContainer.addChild(historical);
+	chatContainer.render(100);
+
+	// Continuation run appends a live timed tool without a user message boundary.
+	working = true;
+	grouping.beginRun();
+	grouping.noteRunToolCall("live-1");
+	const live = makeTool(tui, "bash", "live-1", { command: "echo ok" }, {
+		executionStarted: true,
+		partialResult: { content: [{ type: "text", text: "running\n" }] },
+	});
+	chatContainer.addChild(live);
+	chatContainer.render(100);
+
+	live.updateResult({ content: [{ type: "text", text: "ok\n" }], isError: false, durationMs: 1200 } as never, false);
+	working = false;
+	const settled = chatContainer.render(100).map(stripAnsi);
+	const header = settled.find((line) => line.includes("▸ Worked"));
+	assert.ok(header, `expected folded mixed group header, got:\n${settled.join("\n")}`);
+	assert.match(header, /▸ Worked · 1 read · 1 shell/);
+	assert.doesNotMatch(header, /\d+(?:\.\d+)?(?:ms|s)/, "mixed historical + live group should not report partial span");
+
+	grouping.cleanup();
+});

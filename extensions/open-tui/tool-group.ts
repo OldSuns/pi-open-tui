@@ -527,6 +527,22 @@ export function renderLiveGroupLines(
 		rows.push(truncateToWidth(hint, Math.max(0, width), "…"));
 	}
 
+	// Allocate at most LIVE_TAIL_LINES across visible running shells so concurrent shells stay bounded.
+	const tailAllocations = new Array<number>(selection.visible.length).fill(0);
+	let remainingTail = LIVE_TAIL_LINES;
+	while (remainingTail > 0) {
+		let progressed = false;
+		for (let i = selection.visible.length - 1; i >= 0 && remainingTail > 0; i--) {
+			const tool = selection.visible[i]!;
+			const running = tool.isPartial || !tool.hasResult;
+			if (!running || tailAllocations[i]! >= tool.liveTail.length) continue;
+			tailAllocations[i]!++;
+			remainingTail--;
+			progressed = true;
+		}
+		if (!progressed) break;
+	}
+
 	for (let i = 0; i < selection.visible.length; i++) {
 		const tool = selection.visible[i]!;
 		const isLast = i === selection.visible.length - 1;
@@ -547,9 +563,12 @@ export function renderLiveGroupLines(
 				+ (detail ? theme.fg("muted", detail) : "")
 				+ (toolElapsed ? theme.fg("dim", toolElapsed) : "");
 			rows.push(truncateToWidth(line, Math.max(0, width), "…"));
-			for (const tail of tool.liveTail) {
-				const tailLine = `${pad}  ${theme.fg("dim", rail)}  ${theme.fg("toolOutput", tail)}`;
-				rows.push(truncateToWidth(tailLine, Math.max(0, width), "…"));
+			const allocated = tailAllocations[i]!;
+			if (allocated > 0) {
+				for (const tail of tool.liveTail.slice(-allocated)) {
+					const tailLine = `${pad}  ${theme.fg("dim", rail)}  ${theme.fg("toolOutput", tail)}`;
+					rows.push(truncateToWidth(tailLine, Math.max(0, width), "…"));
+				}
 			}
 		} else {
 			const summaryText = tool.summary ? ` · ${tool.summary}` : "";
@@ -730,6 +749,10 @@ export function installToolGrouping(options: {
 		const now = Date.now();
 		const lastToolRef = segment.tools[segment.tools.length - 1]!.ref;
 		const toolCount = segment.tools.length;
+		const hasUntimedMember = segment.tools.some((tool) => tool.startedAt === undefined);
+		const allMembersTimed = !hasUntimedMember && segment.tools.every((tool) =>
+			tool.endedAt !== undefined || tool.durationMs !== undefined,
+		);
 		const earliestToolStart = segment.tools.reduce<number | undefined>((min, tool) => {
 			if (tool.startedAt === undefined) return min;
 			return min === undefined ? tool.startedAt : Math.min(min, tool.startedAt);
@@ -741,9 +764,12 @@ export function installToolGrouping(options: {
 			return max === undefined ? candidate : Math.max(max, candidate);
 		}, undefined);
 
+		// A settled group mixing untimed historical tools with live tools has no truthful whole-group span.
+		if (segment.settled && hasUntimedMember) return undefined;
+
 		// When all timing evidence exists on the current settled members, recompute directly so
 		// splitting or merging via Ctrl+T always reflects the current group's real span.
-		if (segment.settled && earliestToolStart !== undefined && latestToolEnd !== undefined && latestToolEnd >= earliestToolStart) {
+		if (segment.settled && allMembersTimed && earliestToolStart !== undefined && latestToolEnd !== undefined && latestToolEnd >= earliestToolStart) {
 			segmentTimings.set(segment.key, { startedAt: earliestToolStart, endedAt: latestToolEnd, lastToolRef, toolCount });
 			return formatElapsedCompact(latestToolEnd - earliestToolStart);
 		}
