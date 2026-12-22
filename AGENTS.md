@@ -22,7 +22,7 @@ Use `npm test` for the full test suite and `npm run typecheck` for the strict Ty
 
 - Support Pi 1.6.1 and later, with Node.js 22.19.0 as the minimum.
 - Use public extension APIs available in Pi 1.6.1; do not add fallbacks for older, unsupported releases.
-- CI checks Pi 1.6.1 and latest on Node.js 22.19.0/24 across Linux, Windows, and macOS. Keep all Pi packages on the same version when reproducing either endpoint.
+- CI checks Pi 1.6.1 and latest on Node.js 22.19.0/24 on Linux, Node.js 22.19.0 + Pi 1.6.1 and Node.js 24 + Pi latest on Windows, and Node.js 24 + Pi latest on macOS ARM64. Keep all Pi packages on the same version when reproducing either endpoint.
 
 ## Code Conventions
 

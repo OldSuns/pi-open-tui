@@ -171,7 +171,7 @@ npm run typecheck
 pi -e .
 ```
 
-CI verifies Pi 1.6.1 and the latest release on Node.js 22.19.0 and 24 across Linux, Windows, and macOS (keep all Pi packages on the same version when testing locally). Run `pi -e .` to test fonts, mouse interactions, and cursor styles interactively.
+CI verifies Pi 1.6.1 and the latest release on Node.js 22.19.0 and 24 on Linux, along with Node.js 22.19.0 / Pi 1.6.1 and Node.js 24 / Pi latest on Windows and Node.js 24 / Pi latest on macOS ARM64 (keep all Pi packages on the same version when testing locally). Run `pi -e .` to test fonts, mouse interactions, and cursor styles interactively.
 
 ## Acknowledgements
 

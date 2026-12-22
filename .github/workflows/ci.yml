@@ -21,11 +21,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        # Pi needs Node 22.19 or later.
-        node: ["22.19.0", "24"]
-        # 1.6.1 is the lowest supported Pi; latest catches breaking Pi releases.
-        pi: ["1.6.1", latest]
+        include:
+          # Linux covers every pairing to catch Node and Pi compatibility issues.
+          - { os: ubuntu-latest, node: "22.19.0", pi: "1.6.1" }
+          - { os: ubuntu-latest, node: "22.19.0", pi: latest }
+          - { os: ubuntu-latest, node: "24", pi: "1.6.1" }
+          - { os: ubuntu-latest, node: "24", pi: latest }
+          # Windows checks both endpoints without repeating the full Linux matrix.
+          - { os: windows-latest, node: "22.19.0", pi: "1.6.1" }
+          - { os: windows-latest, node: "24", pi: latest }
+          # Limit demand for hosted macOS ARM64 runners to one check.
+          - { os: macos-latest, node: "24", pi: latest }
     steps:
       - uses: actions/checkout@v7
 
@@ -39,13 +45,28 @@ jobs:
       - name: Install Pi ${{ matrix.pi }}
         shell: bash
         run: |
-          version=$(npm view "@earendil-works/pi-coding-agent@${{ matrix.pi }}" version)
-          # Move every installed @earendil-works package to one version: Pi fails to load from a mixed tree.
-          packages=$(ls node_modules/@earendil-works | sed "s|.*|@earendil-works/&@$version|")
-          npm install --no-save --no-audit --no-fund $packages
-          found=$( (npm ls --all 2>/dev/null || true) | grep -oE '@earendil-works/[a-z0-9-]+@[0-9][^ ]*' | sort -u)
+          target="${{ matrix.pi }}"
+          if [ "$target" = "latest" ]; then
+            version=$(npm view "@earendil-works/pi-coding-agent@latest" version | tr -d '\r')
+          else
+            version="$target"
+          fi
+          if [ -z "$version" ]; then
+            echo "::error::Failed to resolve Pi version for $target"
+            exit 1
+          fi
+          escaped_version=${version//./\\.}
+          found=$( ( (npm ls --all 2>/dev/null || true) | grep -oE '@earendil-works/[a-z0-9-]+@[0-9][^[:space:]]*' || true) | sort -u)
+          if [ -z "$found" ] || echo "$found" | grep -vE "@${escaped_version}\$" >/dev/null; then
+            # Move every installed @earendil-works package to one version: Pi fails to load from a mixed tree.
+            packages=$(ls node_modules/@earendil-works | sed "s|.*|@earendil-works/&@$version|")
+            npm install --no-save --no-audit --no-fund $packages
+            found=$( ( (npm ls --all 2>/dev/null || true) | grep -oE '@earendil-works/[a-z0-9-]+@[0-9][^[:space:]]*' || true) | sort -u)
+          else
+            echo "Pi packages already at $version; skipping reinstall."
+          fi
           echo "$found"
-          if echo "$found" | grep -v "@$version\$"; then
+          if [ -z "$found" ] || echo "$found" | grep -vE "@${escaped_version}\$"; then
             echo "::error::Pi packages are not all at $version"
             exit 1
           fi
