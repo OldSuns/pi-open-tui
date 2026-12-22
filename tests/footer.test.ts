@@ -1678,6 +1678,16 @@ test("footer sanitizes git branch, tag, cwd, session, runtime, and model across 
 			assert.doesNotMatch(row, /PWN|TITLE/);
 		}
 	}
+	// A slash inside an OSC payload must not become the basename separator.
+	const pathFixture = footerFixture({ cwd: () => "/work/\x1b]0;foo/LABEL\x07app" });
+	t.after(() => pathFixture.handle.cleanup());
+	pathFixture.config.footerSegments.context = false;
+	for (const [format, width] of [["basename", 80], ["auto", 10]] as const) {
+		pathFixture.config.footerCwdFormat = format;
+		for (const row of [pathFixture.component.render(width)[0]!, pathFixture.handle.renderInline(width)!.top.right]) {
+			assert.match(row, /^@ app *$/);
+		}
+	}
 	config.footerSegments.cwd = false;
 	config.footerSegments.sessionName = false;
 	config.footerSegments.runtime = false;

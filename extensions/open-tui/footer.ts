@@ -435,10 +435,9 @@ function renderFooterContent(
 		const maxCwd = Math.min(30, Math.max(10, Math.floor(width * 0.4)));
 		const cwd = ctx.sessionManager.getCwd();
 		const autoPath = formatCwd(cwd);
-		const rawBasename = basenamePath(config.footerCwdFormat === "auto" ? autoPath : cwd);
 		const safeCwd = sanitizeTerminalText(cwd);
 		const safeAutoPath = sanitizeTerminalText(autoPath);
-		const safeBasename = sanitizeTerminalText(rawBasename);
+		const safeBasename = basenamePath(config.footerCwdFormat === "auto" ? safeAutoPath : safeCwd);
 		const full = config.footerCwdFormat === "full";
 		const displayPath = full ? safeCwd : config.footerCwdFormat === "auto" ? safeAutoPath : safeBasename;
 		const compactPath = full ? truncatePath(safeCwd, maxCwd) : truncateToWidth(safeBasename, maxCwd, "...");
