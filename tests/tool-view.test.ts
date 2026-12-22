@@ -300,6 +300,17 @@ test("live tails skip empty frames, cross text and image blocks and preserve pro
 	assert.deepEqual(tailResultLines(text("old" + "\r".repeat(20_000) + "last\r\r"), 1), ["last"]);
 });
 
+test("live tails preserve slice semantics for counts outside the positive safe integers", () => {
+	const input = "first\n \nold\rsecond\n\x1b[32mthird\x1b[0m\n";
+	const result = text(input);
+	const lines = textOutput(result).split("\n").filter((line) => line.trim());
+	for (const count of [0, -1, 0.5, 1.5, -1.5, NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+		const expected = lines.slice(-count);
+		assert.deepEqual(tailResultLines(result, count), expected, `tailResultLines count=${count}`);
+		assert.deepEqual(tailLines(input, count), expected, `tailLines count=${count}`);
+	}
+});
+
 test("live tails match textOutput across multiline string controls, nested escapes, and malformed blocks", () => {
 	const cases: Array<[ToolResult, number, string[]]> = [
 		[text("pre\x1b[31\n\tmred\nx\ny"), 4, ["pre[31", "\tmred", "x", "y"]],

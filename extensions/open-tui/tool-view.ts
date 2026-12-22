@@ -142,7 +142,9 @@ const MULTILINE_ESCAPE_RISK = /[\x90\x98\x9d\x9e\x9f]|\x1b[PX^\]_\x1b\x90\x98\x9
 
 /** Blocks are cleaned independently in textOutput. Clean only the rows needed for the live preview. */
 export function tailResultLines(result: ToolResult, count: number): string[] {
-	if (!Number.isSafeInteger(count) || count <= 0) return [];
+	if (!Number.isSafeInteger(count) || count <= 0) {
+		return textOutput(result).split("\n").filter((line) => line.trim()).slice(-count);
+	}
 	const lines: string[] = [];
 	for (let i = result.content.length - 1; i >= 0 && lines.length < count; i--) {
 		const block = result.content[i];

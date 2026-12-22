@@ -260,12 +260,16 @@ test("live rolling window shows 3 recent calls, expands up to 5 when concurrent,
 		makeTool(tui, "grep", "c3", { pattern: "auth\x1b]52;c;evil\x07" }, { executionStarted: true, finalResult: output("x.ts:1: auth") }),
 		makeTool(tui, "bash", "c4", { command: "npm test" }, {
 			executionStarted: true,
-			partialResult: output("l1\nl2\nl3\nl4\n"),
+			partialResult: output("l1\nl2\n\t  l3   value  \n\x1b\x1b[0m[2A\x9d0;evil\nhidden\x9cl4\x01\x7f\x85\uFFF9\uFFFA\uFFFB\n"),
 		}),
 	];
 	for (const tool of tools) chatContainer.addChild(tool);
 
-	const liveLines = render(chatContainer);
+	const liveLines = chatContainer.render(100).map((line) => {
+		const plain = line.replace(/\x1b\[[0-9;:]*m/g, "");
+		assert.doesNotMatch(plain, /[\x00-\x1f\x7f-\x9f\uFFF9-\uFFFB]/);
+		return plain;
+	});
 	const joined = liveLines.join("\n");
 	assert.match(joined, /● Working · 4 calls/);
 	assert.match(joined, /… 1 earlier call/);
@@ -273,8 +277,8 @@ test("live rolling window shows 3 recent calls, expands up to 5 when concurrent,
 	assert.match(joined, /Grep\(\/auth\/\)/);
 	assert.doesNotMatch(joined, /evil|52;c/);
 	assert.match(joined, /Bash\(npm test\)/);
-	assert.match(joined, /l2/);
-	assert.match(joined, /l4/);
+	const gutter = " ".repeat(8);
+	assert.deepEqual(liveLines.slice(-3), [gutter + "l2", gutter + "     l3   value  ", gutter + "l4"]);
 	assert.ok(!joined.includes("Read(1.ts)"), "earliest completed call should be behind earlier count");
 
 	// Add 5 more concurrent running calls -> total 6 running -> window caps at 5 running + "1 more running".

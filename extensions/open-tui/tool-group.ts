@@ -129,7 +129,7 @@ function captureTool(node: Tool, inCurrentRun?: boolean, old?: ToolItemSnapshot)
 		hasImages: images || !!result?.content.some((block) => block?.type === "image"),
 		detail: sanitizeStatus(generic ? genericDetail(params, cwd) : callDetail(toolName, params, cwd)),
 		summary: !isPartial && result && meta ? sanitizeStatus(meta.summarize(result, params, durationMs, isError)) : "",
-		liveTail: isPartial && result && shell ? tailResultLines(result, LIVE_TAIL_LINES).map(sanitizeStatus).filter(Boolean) : [],
+		liveTail: isPartial && result && shell ? tailResultLines(result, LIVE_TAIL_LINES).map((line) => line.replace(/\t/g, "   ")) : [],
 		diffAdded: stats?.added, diffRemoved: stats?.removed,
 	};
 	// Live cards read their tools on every pulse. A new chunk alone cannot change the partition.
