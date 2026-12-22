@@ -9,6 +9,7 @@ import {
 	headerColumnWidths,
 	padRight,
 	pickSlashCommandTips,
+	sanitizeTerminalText,
 	truncateToWidth,
 	visibleWidth,
 } from "./utils.ts";
@@ -87,9 +88,9 @@ export class OpenTuiHeader implements Component {
 
 		const innerWidth = width - 2;
 		const { leftWidth, rightWidth, useTips } = headerColumnWidths(innerWidth);
-		const model = formatModelLabel(this.ctx.model);
-		const effort = formatThinkingLabel(this.pi.getThinkingLevel());
-		const cwd = formatCwd(this.ctx.cwd);
+		const model = sanitizeTerminalText(formatModelLabel(this.ctx.model));
+		const effort = sanitizeTerminalText(formatThinkingLabel(this.pi.getThinkingLevel()));
+		const cwd = sanitizeTerminalText(formatCwd(this.ctx.cwd));
 
 		const leftLines = [
 			...renderLogo(paint).map((line) => center(line, leftWidth)),
@@ -99,7 +100,7 @@ export class OpenTuiHeader implements Component {
 		];
 
 		const tipDivider = paint("─".repeat(Math.max(8, Math.min(rightWidth, 22))));
-		const [cmd0 = "", cmd1 = "", cmd2 = "", cmd3 = ""] = this.tipCommands;
+		const [cmd0 = "", cmd1 = "", cmd2 = "", cmd3 = ""] = this.tipCommands.map(sanitizeTerminalText);
 		const tipLines = [
 			"",
 			paint(bold("Welcome")),

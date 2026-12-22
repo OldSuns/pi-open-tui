@@ -4,8 +4,8 @@ import type { ExtensionAPI, SourceInfo, Theme, ThemeColor, ToolRenderers } from 
 import { Box, type Component, getCapabilities, getImageDimensions, imageFallback, Spacer, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { ToolViewConfig } from "./config.ts";
 import type { IconGlyphs } from "./icons.ts";
-import { codeLines, prepareToolPreview } from "./tool-preview.ts";
-import { sanitizeStatus, stripAnsi } from "./utils.ts";
+import { prepareToolPreview } from "./tool-preview.ts";
+import { sanitizeStatus, sanitizeTerminalText, stripAnsi } from "./utils.ts";
 
 type RenderCall = NonNullable<ToolRenderers["renderCall"]>;
 type RenderResult = NonNullable<ToolRenderers["renderResult"]>;
@@ -71,15 +71,17 @@ function cleanOutput(text: string): string {
 		.replace(/\r\n/g, "\n")
 		.split("\n")
 		.map((line) => {
-			const frames = line.replace(/\r+$/, "");
+			let end = line.length;
+			while (end > 0 && line.charCodeAt(end - 1) === 0x0d) end--;
+			const frames = end === line.length ? line : line.slice(0, end);
 			return frames.slice(frames.lastIndexOf("\r") + 1);
 		})
 		.join("\n")
-		.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFF9-\uFFFB]/g, "");
+		.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\uFFF9-\uFFFB]/g, "");
 }
 
 export function textOutput(result: ToolResult): string {
-	return cleanOutput(result.content.map((block) => (block.type === "text" ? block.text : "")).join("\n"));
+	return result.content.map((block) => (block?.type === "text" ? cleanOutput(str(block.text)) : "")).join("\n");
 }
 
 const NOTICE_SIZE = String.raw`\d+(?:\.\d+)?(?:B|KB|MB)`;
@@ -101,11 +103,18 @@ export function stripNotice(toolName: string, text: string): string {
 	if (notice && TOOL_NOTICES[toolName === "powershell" ? "bash" : toolName]?.test(notice[1]!)) {
 		text = text.slice(0, notice.index);
 	}
-	return text.replace(/\n+$/, "");
+	let end = text.length;
+	while (end > 0 && text.charCodeAt(end - 1) === 0x0a) end--;
+	return text.slice(0, end);
 }
 
 function countLines(text: string): number {
 	return text ? text.split("\n").length : 0;
+}
+
+function writtenLineCount(content: string): number {
+	if (!content) return 0;
+	return content.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n").length;
 }
 
 export function diffStats(diff: string): { added: number; removed: number } {
@@ -228,7 +237,7 @@ function shellLines(output: string, result: ToolResult): string {
 /** Pi emits the script status as a separate block; keep it out of output counts and previews. */
 function codemodeOutput(result: ToolResult): ToolResult {
 	const [first, ...rest] = result.content;
-	return first?.type === "text" && /^Script (?:completed|failed)\r?\nWall time [\d.]+ seconds\r?\nOutput:\r?\n$/.test(first.text)
+	return first?.type === "text" && /^Script (?:completed|failed)\r?\nWall time [\d.]+ seconds\r?\nOutput:\r?\n$/.test(str(first.text))
 		? { ...result, content: rest } : result;
 }
 
@@ -278,7 +287,7 @@ function codemodeError(result: ToolResult): string {
 
 function summarizeCodemode(result: ToolResult, duration = "", status = "Done"): string {
 	const counts = codemodeCounts(codemodeCalls(result));
-	const images = result.content.filter((block) => block.type === "image").length;
+	const images = result.content.filter((block) => block?.type === "image").length;
 	return status + (counts ? ` · ${counts}` : "") + duration
 		+ (images ? ` · ${plural(images, "image")}` : "")
 		+ (typeof details(result).fullOutputPath === "string" ? " · truncated" : "");
@@ -316,7 +325,7 @@ export function summarizeResult(toolName: string, result: ToolResult, args: Args
 	const text = stripNotice(toolName, raw);
 	switch (toolName) {
 		case "read": {
-			if (result.content.some((block) => block.type === "image")) return "image";
+			if (result.content.some((block) => block?.type === "image")) return "image";
 			// An explicit `limit` that stops early adds this notice without setting details.truncation.
 			const more = /\n\n\[\d+ more lines in file\. Use offset=\d+ to continue\.\]\s*$/.test(raw) ? " · more" : "";
 			return plural(countLines(text), "line") + incomplete(result) + more;
@@ -337,7 +346,7 @@ export function summarizeResult(toolName: string, result: ToolResult, args: Args
 			return `+${added} −${removed}`;
 		}
 		case "write":
-			return `${plural(codeLines(str(args.content)).length, "line")} written`;
+			return `${plural(writtenLineCount(str(args.content)), "line")} written`;
 		case "grep": {
 			if (text === "No matches found") return "No matches";
 			const files = new Set<string>();
@@ -365,7 +374,7 @@ export function summarizeResult(toolName: string, result: ToolResult, args: Args
  */
 export function summarizeGeneric(result: ToolResult, duration = ""): string {
 	const body = textOutput(result).split("\n").filter((line) => line.trim());
-	const images = result.content.filter((block) => block.type === "image").length;
+	const images = result.content.filter((block) => block?.type === "image").length;
 	const head = sanitizeStatus((body[0] ?? "").replace(/^#+\s+/, ""));
 	const info = truncation(result);
 	const totalLines = info.truncated && typeof info.totalLines === "number"
@@ -383,7 +392,7 @@ function summarizeFff(kind: "grep" | "find", result: ToolResult, duration = ""):
 	const info = details(result);
 	const matched = info.totalMatched;
 	if (typeof matched !== "number" || !Number.isSafeInteger(matched) || matched < 0
-		|| result.content.some((block) => block.type === "image")) return summarizeGeneric(result, duration);
+		|| result.content.some((block) => block?.type === "image")) return summarizeGeneric(result, duration);
 	const output = textOutput(result).trim();
 	const footer = /\n\n\[(Invalid regex: [\s\S]+, used literal match(?:\. Continue with cursor="fff_c\d+")?|[^\n]+)\]$/.exec(output);
 	const body = footer ? output.slice(0, footer.index) : output;
@@ -512,7 +521,15 @@ function genericCall(toolName: string, args: unknown, theme: Theme): Component {
 /** Pi's expanded card for a tool without its own result renderer. Pi still draws images it can show. */
 function genericResult(result: ToolResult, theme: Theme, context: RenderContext): Component {
 	const inline = getCapabilities().images && context.showImages;
-	const missing = inline ? [] : result.content.flatMap((block) => (block.type === "image" ? [imageFallback(block.mimeType, getImageDimensions(block.data, block.mimeType) ?? undefined)] : []));
+	const missing = inline ? [] : result.content.flatMap((block) => {
+		if (block?.type !== "image") return [];
+		const rawMimeType = str(block.mimeType);
+		const mimeType = sanitizeTerminalText(rawMimeType) || "image/unknown";
+		const dimensions = typeof block.data === "string" && rawMimeType
+			? getImageDimensions(block.data, rawMimeType) ?? undefined
+			: undefined;
+		return [imageFallback(mimeType, dimensions)];
+	});
 	const output = [textOutput(result).replace(/\t/g, "   "), ...missing].filter(Boolean).join("\n");
 	return new Text(output ? theme.fg("toolOutput", output) : "", 0, 0);
 }
