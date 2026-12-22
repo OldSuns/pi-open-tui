@@ -171,7 +171,7 @@ npm run typecheck
 pi -e .
 ```
 
-CI 会在 Linux、Windows、macOS 上基于 Node.js 22.19.0 与 24 验证 Pi 1.6.1 及最新版本（本地复现时请保持所有 Pi 相关包版本一致）。使用 `pi -e .` 可以直接交互式检查终端字体、鼠标点击和光标表现。
+CI 会在 Linux 上基于 Node.js 22.19.0 与 24 全量验证 Pi 1.6.1 及最新版本，在 Windows 上验证 Node.js 22.19.0 + Pi 1.6.1 与 Node.js 24 + Pi 最新版本，并在 macOS ARM64 上验证 Node.js 24 + Pi 最新版本（本地复现时请保持所有 Pi 相关包版本一致）。使用 `pi -e .` 可以直接交互式检查终端字体、鼠标点击和光标表现。
 
 ## 致谢
 
