@@ -1073,7 +1073,9 @@ test("expanded group splits, merged trailing anchor clicks, Ctrl+O round-trip, a
 	assert.doesNotMatch(chatContainer.render(100).map(stripAnsi).join("\n"), /▾ Read 3 files/);
 	toolsExpanded = false;
 	const afterCtrlO = chatContainer.render(100).map(stripAnsi);
-	assert.ok(afterCtrlO.findIndex((line) => line.includes("▾ Read 3 files")) < afterCtrlO.findIndex((line) => line.includes("T1")));
+	const afterCtrlOHeaderIdx = afterCtrlO.findIndex((line) => line.includes("▾ Read 3 files"));
+	const afterCtrlOT1Idx = afterCtrlO.findIndex((line) => line.includes("T1"));
+	assert.ok(afterCtrlOHeaderIdx >= 0 && afterCtrlOT1Idx > afterCtrlOHeaderIdx);
 
 	// 2. If a middle tool completes with an inline image and splits an expanded group, stale expandedMembers must NOT swallow T1 into the newly folded leading group under Ctrl+T.
 	t2.setExpanded(false);
