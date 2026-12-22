@@ -13,10 +13,14 @@ export { truncateToWidth, visibleWidth };
 // valid sequences whose final byte is outside its intentionally narrow set.
 const CSI_SEQUENCE = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g;
 
+export function stripCsi(text: string): string {
+	return text.replace(CSI_SEQUENCE, "");
+}
+
 export function stripAnsi(text: string): string {
 	// Remove CSI first so pi-tui's parser cannot mistake an unsupported CSI
 	// final byte for part of a later sequence and swallow intervening text.
-	return stripTerminalSequencesFromTui(text.replace(CSI_SEQUENCE, ""));
+	return stripTerminalSequencesFromTui(stripCsi(text));
 }
 
 export function formatCwd(cwd: string): string {

@@ -5,7 +5,7 @@ import { Box, type Component, getCapabilities, getImageDimensions, imageFallback
 import type { ToolViewConfig } from "./config.ts";
 import type { IconGlyphs } from "./icons.ts";
 import { codeLines, prepareToolPreview } from "./tool-preview.ts";
-import { sanitizeStatus, stripAnsi } from "./utils.ts";
+import { sanitizeStatus, stripAnsi, stripCsi } from "./utils.ts";
 
 type RenderCall = NonNullable<ToolRenderers["renderCall"]>;
 type RenderResult = NonNullable<ToolRenderers["renderResult"]>;
@@ -129,59 +129,36 @@ export function tailLines(text: string, count: number): string[] {
 	return tailResultLines({ content: [{ type: "text", text }], details: undefined }, count);
 }
 
-function hasSplitCsiOpener(content: ToolResult["content"], blockIndex: number, lineStart: number): boolean {
-	let i = blockIndex;
-	let pos = lineStart > 0 ? lineStart - 1 : 0;
-	if (lineStart === 0) {
-		i--;
-		while (i >= 0 && content[i]?.type !== "text") i--;
-		if (i < 0) return false;
-		pos = (content[i] as { type: "text"; text: string }).text.length;
-	}
-	while (i >= 0) {
-		const block = content[i];
-		if (block?.type !== "text") {
-			i--;
-			continue;
-		}
-		const text = block.text;
-		while (pos > 0) {
-			const ch = text[pos - 1]!;
-			if (ch === "\n" || ch === "\r" || (ch >= " " && ch <= "?")) pos--;
-			else break;
-		}
-		if (text.endsWith("\x1b[", pos)) return true;
-		if (pos > 0) return false;
-		i--;
-		while (i >= 0 && content[i]?.type !== "text") i--;
-		if (i >= 0) pos = (content[i] as { type: "text"; text: string }).text.length;
-	}
-	return false;
-}
+// After standard CSI removal, Pi scans from ESC [ to any of these bytes, even across newlines.
+const PI_CSI_FINAL = /[mGHJK]/;
 
 /** Blocks are separated by a newline in textOutput. Clean only the rows needed for the live preview. */
 export function tailResultLines(result: ToolResult, count: number): string[] {
 	const lines: string[] = [];
 	const fullTail = () => textOutput(result).split("\n").filter((line) => line.trim()).slice(-count);
 	if (!Number.isSafeInteger(count) || count <= 0) return fullTail();
+	let tailHasFinal = false;
 	for (let i = result.content.length - 1; i >= 0; i--) {
 		const block = result.content[i];
 		if (block.type !== "text") continue;
 		const text = block.text;
 		for (let end = text.length; end > 0;) {
 			const start = text.lastIndexOf("\n", end - 1) + 1;
-			const stripped = stripAnsi(text.slice(start, end));
-			// Unmatched delimiters can belong to a sequence spanning rows or blocks.
-			if (/\x07|\x1b[\\[]/.test(stripped)) return fullTail();
-			const line = cleanLine(stripped);
-			if (line.trim() && lines.push(line) === count) {
-				// Pi also accepts a CSI final byte on a later line. Check preceding rows and blocks at the cut.
-				if (/^[0-?]*[ -/]*[mGHJK]/.test(stripped) && hasSplitCsiOpener(result.content, i, start)) {
-					return fullTail();
-				}
-				return lines.reverse();
-			}
+			const stripped = stripCsi(text.slice(start, end));
 			end = start - 1;
+			// An opener on the same row as a final byte may come after it.
+			if (stripped.includes("\x1b[")) return fullTail();
+			if (lines.length === count) {
+				// Any earlier CSI must end here or sooner, before reaching the selected tail.
+				if (PI_CSI_FINAL.test(stripped)) return lines.reverse();
+				continue;
+			}
+			// OSC/APC terminators may close an opener outside the tail.
+			if (stripped.includes("\x07") || stripped.includes("\x1b\\")) return fullTail();
+			tailHasFinal ||= PI_CSI_FINAL.test(stripped);
+			const line = cleanLine(stripped);
+			if (line.trim()) lines.push(line);
+			if (lines.length === count && !tailHasFinal) return lines.reverse();
 		}
 	}
 	return lines.reverse();

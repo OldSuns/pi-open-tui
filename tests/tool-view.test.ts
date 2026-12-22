@@ -215,6 +215,21 @@ test("live tails skip empty frames, cross text and image blocks and preserve pro
 	assert.deepEqual(tailResultLines(text("old" + "\r".repeat(20_000) + "last\r\r"), 1), ["last"]);
 });
 
+test("live tails follow Pi's CSI parser across the cut, including skipped progress frames", () => {
+	for (const input of [
+		"pre\x1b[31\n\tmred\nx\ny",
+		"pre\x1b[31\nabc\nmred\nx\ny",
+		"pre\x1b[31\n\x1b[32m\nmred\nx\ny",
+	]) {
+		assert.deepEqual(tailResultLines(text(input), 3), ["prered", "x", "y"]);
+	}
+	assert.deepEqual(tailResultLines(text("pre\x1b[31\nx\ny\nmred"), 3), ["prered"]);
+	assert.deepEqual(tailResultLines(text("pre\x1b[31\nfirst\nK\r  \nx\ny"), 3), ["x", "y"]);
+	assert.deepEqual(tailResultLines(text("m0\x1b[31\nGred\nx\ny"), 3), ["m0red", "x", "y"]);
+	assert.deepEqual(tailResultLines(text("pre\x1b[31\nHdone\nmred\nx\ny"), 3), ["mred", "x", "y"]);
+	assert.deepEqual(tailResultLines(text("pre\x1b_hidden\npayload\x1b\\red\nx\ny"), 3), ["prered", "x", "y"]);
+});
+
 test("call details are sanitized before coloring without changing native arguments", () => {
 	const unsafe = "first\x1b]52;c;Y2xpcA==\x07\x1b]52;c;Y2xpcA==\x1b\\\nsecond";
 	for (const [toolName, args] of [
