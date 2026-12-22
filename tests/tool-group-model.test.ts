@@ -6,33 +6,21 @@ import {
 	partitionTranscript,
 	selectLiveWindow,
 	summarizeGroupCounts,
-	type AssistantItemSnapshot,
 	type PartitionOptions,
-	type ToolItemSnapshot,
 	type TranscriptItemSnapshot,
 	type TranscriptSegment,
 } from "../extensions/open-tui/tool-group-model.ts";
-
-let nextId = 0;
-function tool(toolName = "read", fields: Partial<ToolItemSnapshot> = {}): ToolItemSnapshot {
-	const toolCallId = String(++nextId);
-	return {
-		kind: "tool", ref: { toolCallId }, toolName, toolCallId, managed: true, generic: false,
-		expanded: false, isPartial: false, executionStarted: true, hasResult: true,
-		isError: false, isCancelled: false, hasImages: false, detail: "", summary: "", liveTail: [],
-		...fields,
-	};
-}
-
-function assistant(fields: Partial<AssistantItemSnapshot> = {}): AssistantItemSnapshot {
-	return {
-		kind: "assistant", ref: { id: ++nextId }, hasVisibleText: false, hasVisibleThinking: false,
-		hasHiddenThinking: false, isStreaming: false, hasErrorStop: false, ...fields,
-	};
-}
+import { assistant, tool } from "./fixtures/tool-group.ts";
 
 const idle: PartitionOptions = { isAgentWorking: false, toolsExpanded: false, expandedGroups: new WeakSet() };
 const working = { ...idle, isAgentWorking: true };
+
+function expandedAt(anchor: TranscriptItemSnapshot, ...members: TranscriptItemSnapshot[]): PartitionOptions {
+	return {
+		...idle, expandedGroups: new WeakSet([anchor.ref]),
+		expandedMembers: new WeakSet(members.map(({ ref }) => ref)),
+	};
+}
 
 function group(segment: TranscriptSegment) {
 	assert.equal(segment.kind, "group");
@@ -103,7 +91,7 @@ test("one completed call stays live between requests until visible text or settl
 test("unfinished calls stay live across boundaries and manual expansion survives settlement", () => {
 	const first = tool();
 	const text = assistant({ hasVisibleText: true });
-	const options = { ...idle, expandedGroups: new WeakSet([first.ref]) };
+	const options = expandedAt(first);
 	for (const call of [tool("bash", { isPartial: true }), tool("bash", { hasResult: false })]) {
 		const items = [first, call, text];
 		assert.equal(group(partitionTranscript(items, idle)[0]).state, "live");
@@ -121,7 +109,7 @@ test("clicking an individual tool inside a manually expanded group keeps sibling
 	const first = tool("read", { expanded: true });
 	const second = tool("grep");
 	const third = tool("bash", { expanded: true });
-	const expanded = { ...idle, expandedGroups: new WeakSet([first.ref]) };
+	const expanded = expandedAt(first);
 
 	const segments = partitionTranscript([before, first, second, third], expanded);
 	assert.equal(segments.length, 1);
@@ -211,7 +199,7 @@ test("local visible thinking stays in group while global visible thinking stays 
 	const t2 = tool("bash");
 
 	// Locally clicked thinking stays in group both expanded and folded.
-	const localExpanded = partitionTranscript([a1, t1, a2, t2], { ...idle, expandedGroups: new WeakSet([t1.ref]) });
+	const localExpanded = partitionTranscript([a1, t1, a2, t2], expandedAt(t1));
 	assert.equal(localExpanded.length, 1);
 	assert.deepEqual(group(localExpanded[0]).members, [a1.ref, t1.ref, a2.ref, t2.ref]);
 	const localFolded = partitionTranscript([a1, t1, a2, t2], idle);
@@ -221,20 +209,12 @@ test("local visible thinking stays in group while global visible thinking stays 
 	// Globally visible thinking stays inside only when recorded in expandedMembers, so expanding group B never swallows group A.
 	const g1 = assistant({ hasVisibleThinking: true, hasGlobalVisibleThinking: true });
 	const g2 = assistant({ hasVisibleThinking: true, hasGlobalVisibleThinking: true });
-	const keptInExpanded = partitionTranscript([g1, t1, g2, t2], {
-		...idle,
-		expandedGroups: new WeakSet([t1.ref]),
-		expandedMembers: new WeakSet([g1.ref, t1.ref, g2.ref, t2.ref]),
-	});
+	const keptInExpanded = partitionTranscript([g1, t1, g2, t2], expandedAt(t1, g1, t1, g2, t2));
 	assert.equal(keptInExpanded.length, 1);
 	assert.equal(group(keptInExpanded[0]).state, "expanded");
 	assert.deepEqual(group(keptInExpanded[0]).members, [g1.ref, t1.ref, g2.ref, t2.ref]);
 
-	const expandBOnly = partitionTranscript([g1, t1, g2, t2], {
-		...idle,
-		expandedGroups: new WeakSet([t2.ref]),
-		expandedMembers: new WeakSet([t2.ref]),
-	});
+	const expandBOnly = partitionTranscript([g1, t1, g2, t2], expandedAt(t2, t2));
 	assert.deepEqual(expandBOnly.map((s) => s.kind), ["passthrough", "group", "passthrough", "group"]);
 	assert.equal(group(expandBOnly[1]).state, "folded");
 	assert.equal(group(expandBOnly[3]).state, "expanded");
@@ -245,7 +225,7 @@ test("merging an expanded trailing group after hiding thinking preserves its exp
 	const a = tool("read");
 	const thought = assistant({ hasHiddenThinking: true });
 	const b = tool("bash");
-	const expanded = { ...idle, expandedGroups: new WeakSet([b.ref]) };
+	const expanded = expandedAt(b);
 
 	const merged = partitionTranscript([a, thought, b], expanded);
 	assert.equal(merged.length, 1);
@@ -259,7 +239,7 @@ test("a trailing anchor keeps the first native detail below the group header aft
 	const a = tool("read", { expanded: true });
 	const thought = assistant({ hasHiddenThinking: true });
 	const b = tool("bash");
-	const expanded = { ...idle, expandedGroups: new WeakSet([b.ref]) };
+	const expanded = expandedAt(b);
 	for (const boundary of [assistant({ hasVisibleText: true }), tool("read", { hasImages: true })]) {
 		const segments = partitionTranscript([boundary, a, thought, b], expanded);
 		assert.equal(segments.length, 2);

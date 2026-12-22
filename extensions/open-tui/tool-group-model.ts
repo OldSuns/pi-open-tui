@@ -42,195 +42,104 @@ export interface AssistantItemSnapshot {
 	hasErrorStop: boolean;
 }
 
-export interface OtherItemSnapshot {
-	kind: "other";
-	ref: object;
-}
-
-export type TranscriptItemSnapshot = ToolItemSnapshot | AssistantItemSnapshot | OtherItemSnapshot;
-export type GroupState = "live" | "folded" | "expanded";
+export type TranscriptItemSnapshot = ToolItemSnapshot | AssistantItemSnapshot | { kind: "other"; ref: object };
 
 export interface ToolGroupSegment {
 	kind: "group";
-	/** Stable identity of the first tool, even when a preceding assistant is absorbed. */
 	key: object;
-	state: GroupState;
+	state: "live" | "folded" | "expanded";
 	tools: ToolItemSnapshot[];
-	/** Original child refs in display order, including absorbed assistants. */
 	members: object[];
 	hiddenThinkingCount: number;
-	/** Independent of whether the user expanded this group. */
 	settled: boolean;
 }
 
-export interface PassthroughSegment {
-	kind: "passthrough";
-	ref: object;
-}
-
-export type TranscriptSegment = ToolGroupSegment | PassthroughSegment;
+export type TranscriptSegment = ToolGroupSegment | { kind: "passthrough"; ref: object };
 
 export interface PartitionOptions {
 	isAgentWorking: boolean;
 	toolsExpanded: boolean;
-	expandedGroups: { has(key: object): boolean };
-	/** Member refs belonging to currently expanded groups; keeps globally visible thinking in place. */
-	expandedMembers?: { has(ref: object): boolean };
+	expandedGroups: Pick<WeakSet<object>, "has">;
+	expandedMembers?: Pick<WeakSet<object>, "has">;
 }
 
-function isUnfinished(tool: ToolItemSnapshot): boolean {
+export function isRunning(tool: ToolItemSnapshot): boolean {
 	return tool.isPartial || !tool.hasResult;
 }
 
-function isRunning(tool: ToolItemSnapshot): boolean {
-	return isUnfinished(tool);
-}
-
-function isToolOnlyAssistant(item: TranscriptItemSnapshot): item is AssistantItemSnapshot {
-	return item.kind === "assistant" && !item.hasVisibleText && !item.hasErrorStop;
-}
-
-function hasGlobalVisibleThinking(item: AssistantItemSnapshot): boolean {
+function globalThinking(item: AssistantItemSnapshot): boolean {
 	return item.hasGlobalVisibleThinking ?? item.hasVisibleThinking;
 }
 
-function isAbsorbableAssistant(
-	item: TranscriptItemSnapshot,
-	expandedMembers?: { has(ref: object): boolean },
-): item is AssistantItemSnapshot {
-	if (!isToolOnlyAssistant(item)) return false;
-	if (!hasGlobalVisibleThinking(item)) return true;
-	return expandedMembers?.has(item.ref) === true;
-}
+export function partitionTranscript(items: readonly TranscriptItemSnapshot[], options: PartitionOptions): TranscriptSegment[] {
+	const { toolsExpanded, isAgentWorking, expandedGroups, expandedMembers } = options;
+	const passthrough = ({ ref }: TranscriptItemSnapshot) => ({ kind: "passthrough" as const, ref });
+	if (toolsExpanded) return items.map(passthrough);
 
-function isHardBoundary(
-	item: TranscriptItemSnapshot,
-	expandedMembers?: { has(ref: object): boolean },
-): boolean {
-	return item.kind === "other" || (item.kind === "assistant" && !isAbsorbableAssistant(item, expandedMembers));
-}
-
-function isOrphanedPending(tool: ToolItemSnapshot, index: number, activeTailStart: number, isAgentWorking: boolean): boolean {
-	if (!isUnfinished(tool) || tool.executionStarted) return false;
-	if (tool.inCurrentRun === true) return false;
-	if (tool.inCurrentRun === false) return true;
-	return !(isAgentWorking && index >= activeTailStart);
-}
-
-function isEligibleTool(
-	item: TranscriptItemSnapshot,
-	index: number,
-	activeTailStart: number,
-	isAgentWorking: boolean,
-): item is ToolItemSnapshot {
-	return item.kind === "tool"
-		&& item.managed
-		&& !item.hasImages
-		&& !isOrphanedPending(item, index, activeTailStart, isAgentWorking);
-}
-
-export function partitionTranscript(
-	items: readonly TranscriptItemSnapshot[],
-	options: PartitionOptions,
-): TranscriptSegment[] {
-	if (options.toolsExpanded) return items.map(({ ref }) => ({ kind: "passthrough", ref }));
-
-	// Keep the last group live between requests, even while Pi renders a separate thinking peek.
+	const bridges = (item: TranscriptItemSnapshot) => item.kind === "assistant" && !item.hasVisibleText
+		&& !item.hasErrorStop && (!globalThinking(item) || expandedMembers?.has(item.ref));
 	let tail = items.length;
-	while (tail > 0 && isAbsorbableAssistant(items[tail - 1], options.expandedMembers)) tail--;
-
-	// Any unfinished, unstarted tool before the latest non-absorbable boundary belongs to an earlier turn.
-	let activeTailStart = 0;
-	for (let i = items.length - 1; i >= 0; i--) {
-		if (isHardBoundary(items[i], options.expandedMembers)) {
-			activeTailStart = i + 1;
-			break;
-		}
-	}
+	while (tail && bridges(items[tail - 1])) tail--;
+	// An unstarted call can only belong to this turn after the last visible message.
+	let active = tail;
+	while (active && (items[active - 1].kind === "tool" || bridges(items[active - 1]))) active--;
 
 	const segments: TranscriptSegment[] = [];
 	let index = 0;
-	let candidateEnd = 0;
-	let runExpanded = false;
 	while (index < items.length) {
-		const current = items[index];
-		const startsWithAssistant = isAbsorbableAssistant(current, options.expandedMembers);
-		const startsWithTool = isEligibleTool(current, index, activeTailStart, options.isAgentWorking);
-		if (!startsWithAssistant && !startsWithTool) {
-			segments.push({ kind: "passthrough", ref: items[index++].ref });
-			continue;
+		// Scan each candidate span once. An expanded anchor anywhere in it keeps native details in place.
+		let end = index;
+		let expanded = false;
+		while (end < items.length) {
+			const item = items[end];
+			if (item.kind === "tool") {
+				if (!item.managed || item.hasImages) break;
+				if (isRunning(item) && !item.executionStarted && !(item.inCurrentRun ?? (isAgentWorking && end >= active))) break;
+				expanded ||= expandedGroups.has(item.ref);
+			} else if (!bridges(item)) break;
+			end++;
 		}
-
-		// A later anchor can keep even the first tool inside the expanded group. Scan each
-		// candidate span once, even if individually expanded tools split it into many segments.
-		if (index >= candidateEnd) {
-			candidateEnd = index;
-			runExpanded = false;
-			while (candidateEnd < items.length) {
-				const item = items[candidateEnd];
-				if (isEligibleTool(item, candidateEnd, activeTailStart, options.isAgentWorking)) {
-					runExpanded ||= options.expandedGroups.has(item.ref);
-				} else if (!isAbsorbableAssistant(item, options.expandedMembers)) {
-					break;
-				}
-				candidateEnd++;
-			}
-		}
-
-		if (!runExpanded && (current.kind === "tool" ? current.expanded : hasGlobalVisibleThinking(current))) {
-			segments.push({ kind: "passthrough", ref: items[index++].ref });
-			continue;
-		}
-
-		const start = index;
-		let end = start;
-		let key: object | undefined;
-		const tools: ToolItemSnapshot[] = [];
-		while (index < candidateEnd) {
-			const item = items[index];
-			if (item.kind === "assistant") {
-				if (!runExpanded && hasGlobalVisibleThinking(item)) break;
+		while (index < end) {
+			const start = index;
+			let last = start;
+			const tools: ToolItemSnapshot[] = [];
+			while (index < end) {
+				const item = items[index];
+				if (item.kind === "tool") {
+					if (!expanded && item.expanded) break;
+					tools.push(item);
+					last = index + 1;
+				} else if (!expanded && item.kind === "assistant" && globalThinking(item)) break;
 				index++;
-				continue;
 			}
-			if (item.kind !== "tool" || (!runExpanded && item.expanded)) break;
-			key ??= item.ref;
-			tools.push(item);
-			index++;
-			end = index;
-		}
-
-		if (tools.length > 0 && key) {
-			const settled = !tools.some(isRunning) && !(options.isAgentWorking && end === tail);
-			const members: object[] = [];
-			let hiddenThinkingCount = 0;
-			for (let i = start; i < end; i++) {
-				const item = items[i];
-				members.push(item.ref);
-				if (item.kind === "assistant" && item.hasHiddenThinking) hiddenThinkingCount++;
+			if (tools.length) {
+				const settled = !(isAgentWorking && last === tail) && !tools.some(isRunning);
+				const members: object[] = [];
+				let hiddenThinkingCount = 0;
+				for (let i = start; i < last; i++) {
+					const item = items[i];
+					members.push(item.ref);
+					if (item.kind === "assistant" && item.hasHiddenThinking) hiddenThinkingCount++;
+				}
+				segments.push({
+					kind: "group", key: tools[0].ref, tools, members, hiddenThinkingCount, settled,
+					state: expanded ? "expanded" : settled ? "folded" : "live",
+				});
 			}
-			segments.push({
-				kind: "group", key, tools, members, hiddenThinkingCount, settled,
-				state: runExpanded ? "expanded" : settled ? "folded" : "live",
-			});
+			// Trailing assistants belong to the next tool, never to the preceding one.
+			while (last < index) segments.push(passthrough(items[last++]));
+			if (index < end) segments.push(passthrough(items[index++]));
 		}
-		// An assistant belongs to the following tool. Leave trailing or isolated assistants intact.
-		for (let i = end; i < index; i++) segments.push({ kind: "passthrough", ref: items[i].ref });
+		if (index < items.length) segments.push(passthrough(items[index++]));
 	}
 	return segments;
-}
-
-export interface LiveWindowSelection {
-	visible: ToolItemSnapshot[];
-	hiddenEarlier: number;
-	hiddenRunning: number;
 }
 
 export function selectLiveWindow(
 	tools: readonly ToolItemSnapshot[],
 	defaultLimit = DEFAULT_LIVE_WINDOW,
 	maxConcurrent = MAX_CONCURRENT_LIVE_WINDOW,
-): LiveWindowSelection {
+) {
 	const running = tools.reduce((count, tool) => count + Number(isRunning(tool)), 0);
 	const hiddenRunning = Math.max(0, running - maxConcurrent);
 	const completedSlots = Math.max(0, defaultLimit - (running - hiddenRunning));
@@ -242,61 +151,25 @@ export function selectLiveWindow(
 	return { visible, hiddenEarlier, hiddenRunning };
 }
 
-export function classifyToolKind(toolName: string, generic: boolean, fffKind?: "grep" | "find"): ToolKind {
-	if (generic) return fffKind === "grep" || fffKind === "find" ? "search" : "other";
-	switch (toolName) {
-		case "read":
-		case "edit":
-		case "write":
-		case "codemode":
-		case "tool_search":
-			return toolName;
-		case "grep":
-		case "find":
-		case "ls":
-			return "search";
-		case "bash":
-		case "powershell":
-			return "shell";
-		default:
-			return "other";
-	}
-}
-
-export interface GroupSummaryCounts {
-	total: number;
-	reads: number;
-	searches: number;
-	shells: number;
-	edits: number;
-	writes: number;
-	codemodes: number;
-	toolSearches: number;
-	others: number;
-	failed: number;
-	warnings: number;
-	diffAdded: number;
-	diffRemoved: number;
-	hasDiff: boolean;
+export function classifyToolKind(name: string, generic: boolean, fffKind?: "grep" | "find"): ToolKind {
+	if (generic) return fffKind ? "search" : "other";
+	if (name === "bash" || name === "powershell") return "shell";
+	if (name === "grep" || name === "find" || name === "ls") return "search";
+	if (name === "read" || name === "edit" || name === "write" || name === "codemode" || name === "tool_search") return name;
+	return "other";
 }
 
 const COUNT_FIELDS = {
-	read: "reads",
-	search: "searches",
-	shell: "shells",
-	edit: "edits",
-	write: "writes",
-	codemode: "codemodes",
-	tool_search: "toolSearches",
-	other: "others",
+	read: "reads", search: "searches", shell: "shells", edit: "edits",
+	write: "writes", codemode: "codemodes", tool_search: "toolSearches", other: "others",
 } as const;
 
 function isLineCount(value: number | undefined): value is number {
 	return value !== undefined && Number.isSafeInteger(value) && value >= 0;
 }
 
-export function summarizeGroupCounts(tools: readonly ToolItemSnapshot[]): GroupSummaryCounts {
-	const counts: GroupSummaryCounts = {
+export function summarizeGroupCounts(tools: readonly ToolItemSnapshot[]) {
+	const counts = {
 		total: tools.length, reads: 0, searches: 0, shells: 0, edits: 0, writes: 0,
 		codemodes: 0, toolSearches: 0, others: 0, failed: 0, warnings: 0,
 		diffAdded: 0, diffRemoved: 0, hasDiff: false,
@@ -317,24 +190,13 @@ export function summarizeGroupCounts(tools: readonly ToolItemSnapshot[]): GroupS
 	return counts;
 }
 
-export interface GroupSummaryParts {
-	headline: string;
-	details: string[];
-	compactHeadline: string;
-	diffAdded: number;
-	diffRemoved: number;
-	hasDiff: boolean;
-	editCount: number;
-	writeCount: number;
-	failedCount: number;
-	warningCount: number;
-}
+export type GroupSummaryParts = ReturnType<typeof buildGroupSummary>;
 
-function plural(count: number, one: string, many = `${one}s`): string {
+export function plural(count: number, one: string, many = `${one}s`): string {
 	return `${count} ${count === 1 ? one : many}`;
 }
 
-export function buildGroupSummary(tools: readonly ToolItemSnapshot[]): GroupSummaryParts {
+export function buildGroupSummary(tools: readonly ToolItemSnapshot[]) {
 	const counts = summarizeGroupCounts(tools);
 	const { total, reads, searches, shells, edits, writes, codemodes, toolSearches, others, failed, warnings } = counts;
 	const hasIssues = failed > 0 || warnings > 0;

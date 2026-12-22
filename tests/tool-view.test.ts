@@ -46,6 +46,7 @@ import {
 	summarizeGeneric,
 	summarizeResult,
 	tailLines,
+	tailResultLines,
 	textOutput,
 } from "../extensions/open-tui/tool-view.ts";
 
@@ -183,6 +184,25 @@ test("output cleaning preserves text between CSI sequences and the latest CR fra
 	assert.equal(textOutput(text(output)), "first red\nlatest");
 	assert.deepEqual(tailLines(output, 3), ["first red", "latest"]);
 	assert.equal(summarizeError("read", text(output)), "first red");
+});
+
+test("live tails skip empty frames, cross text and image blocks and preserve progress updates", () => {
+	const result: ToolResult = {
+		content: [
+			{ type: "text", text: "dropped\n  first  \r\n\x1b[33m\x1b[0m\n" },
+			{ type: "image", data: "AA==", mimeType: "image/png" },
+			{ type: "text", text: "\nold\rnew\r\r\n\t \n" },
+			{ type: "text", text: "\x01\n\x1b[32mlast\x1b[0m\r\n\n" },
+		],
+		details: undefined,
+	};
+	assert.deepEqual(tailResultLines(result, 3), ["  first  ", "new", "last"]);
+	assert.deepEqual(tailResultLines(result, 1), ["last"]);
+	assert.deepEqual(tailResultLines(text("\r\r\n\x1b[0m\n  "), 3), []);
+	assert.deepEqual(tailResultLines(text("a\nbefore\x1b]52;c;hidden\npayload\x07after\nb"), 3), ["a", "beforeafter", "b"]);
+	const split = { ...text(""), content: [...text("pre\x1b[31").content, ...text("mred").content] };
+	assert.deepEqual(tailResultLines(split, 1), ["prered"]);
+	assert.deepEqual(tailResultLines(text("old" + "\r".repeat(20_000) + "last\r\r"), 1), ["last"]);
 });
 
 test("call details are sanitized before coloring without changing native arguments", () => {

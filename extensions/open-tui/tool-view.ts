@@ -25,7 +25,7 @@ const TOOL_LABELS: Record<string, string> = {
 	codemode: "Codemode",
 	tool_search: "Tool Search",
 };
-const LIVE_TAIL_LINES = 3;
+export const LIVE_TAIL_LINES = 3;
 /** Arguments that best identify a call to a tool this view knows nothing else about. */
 const GENERIC_DETAIL_KEYS = ["command", "query", "sql", "pattern", "prompt", "task", "url", "path", "file_path"];
 const GENERIC_DETAIL_ARGS = 3;
@@ -68,15 +68,14 @@ function plural(count: number, one: string, many = `${one}s`): string {
  * and keep only the text after a lone `\r` so progress bars show their latest frame.
  */
 function cleanOutput(text: string): string {
-	return stripAnsi(text)
-		.replace(/\r\n/g, "\n")
-		.split("\n")
-		.map((line) => {
-			const frames = line.replace(/\r+$/, "");
-			return frames.slice(frames.lastIndexOf("\r") + 1);
-		})
-		.join("\n")
-		.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFF9-\uFFFB]/g, "");
+	return stripAnsi(text).split("\n").map(cleanLine).join("\n");
+}
+
+function cleanLine(line: string): string {
+	let end = line.length;
+	while (end && line[end - 1] === "\r") end--;
+	const start = end ? line.lastIndexOf("\r", end - 1) + 1 : 0;
+	return line.slice(start, end).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFF9-\uFFFB]/g, "");
 }
 
 export function textOutput(result: ToolResult): string {
@@ -127,8 +126,39 @@ export function firstLine(text: string): string {
 }
 
 export function tailLines(text: string, count: number): string[] {
-	const lines = cleanOutput(text).split("\n").filter((line) => line.trim() !== "");
-	return lines.slice(-count);
+	return tailResultLines({ content: [{ type: "text", text }], details: undefined }, count);
+}
+
+/** Blocks are separated by a newline in textOutput. Clean only the rows needed for the live preview. */
+export function tailResultLines(result: ToolResult, count: number): string[] {
+	const lines: string[] = [];
+	const fullTail = () => textOutput(result).split("\n").filter((line) => line.trim()).slice(-count);
+	if (!Number.isSafeInteger(count) || count <= 0) return fullTail();
+	for (let i = result.content.length - 1; i >= 0; i--) {
+		const block = result.content[i];
+		if (block.type !== "text") continue;
+		const text = block.text;
+		for (let end = text.length; end > 0;) {
+			const start = text.lastIndexOf("\n", end - 1) + 1;
+			const stripped = stripAnsi(text.slice(start, end));
+			// Unmatched delimiters can belong to a sequence spanning rows or blocks.
+			if (/\x07|\x1b[\\[]/.test(stripped)) return fullTail();
+			const line = cleanLine(stripped);
+			if (line.trim() && lines.push(line) === count) {
+				// Pi also accepts a CSI final byte on the next line. Check the preceding fragment at the cut.
+				if (/^[0-?]*[ -/]*[mGHJK]/.test(stripped)) {
+					const prior = result.content[i - 1];
+					const prefix = start ? text.slice(0, start - 1) : prior?.type === "text" ? prior.text : "";
+					let pos = prefix.length;
+					while (pos && prefix[pos - 1] >= " " && prefix[pos - 1] <= "?") pos--;
+					if (prefix.endsWith("\x1b[", pos)) return fullTail();
+				}
+				return lines.reverse();
+			}
+			end = start - 1;
+		}
+	}
+	return lines.reverse();
 }
 
 /** `rel` when `path` is `base` or inside it; undefined for siblings such as `/home/sam-old`. */
@@ -668,7 +698,7 @@ export function createCompactRenderers(
 				? summarizeError(generic ? "" : toolName, result, duration)
 				: generic ? summarizeExtension(result, duration) : isCodemode ? summarizeCodemode(result, duration)
 					: summarizeResult(toolName, result, args) + duration;
-			const tail = partial && isShell ? tailLines(textOutput(result), LIVE_TAIL_LINES) : [];
+			const tail = partial && isShell ? tailResultLines(result, LIVE_TAIL_LINES) : [];
 			const calls = isCodemode ? codemodeCalls(result) : [];
 			const body = isCodemode && !partial ? context.isError
 				? codemodeError(result) : codemodeBody(result)[0] : undefined;
