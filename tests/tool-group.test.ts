@@ -146,7 +146,7 @@ test("findChatContainer locates Pi's chatContainer in both inline and fullscreen
 	assert.equal(findChatContainer(fullscreen.tui), fullscreen.chatContainer);
 });
 
-test("grouped mode folds intermediate thinking and tools into one line and expands on click without mutating Pi children", () => {
+test("minimal mode folds intermediate thinking and tools into one line and expands on click without mutating Pi children", () => {
 	const { tui, chatContainer } = createFakeTui(true);
 	let working = false;
 	let toolsExpanded = false;

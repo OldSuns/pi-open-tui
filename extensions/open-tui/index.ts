@@ -157,7 +157,7 @@ export default function (pi: ExtensionAPI) {
 				getTui: editor.getTui,
 				getTheme: () => ctx.ui.theme,
 				getGlyphs: () => resolveGlyphs(config.icons.mode),
-				isEnabled: () => config.enabled && config.toolView.mode === "grouped",
+				isEnabled: () => config.enabled && config.toolView.mode === "minimal",
 				isAgentWorking: () => state.workingSince !== undefined,
 				getToolsExpanded: () => lastCtx?.ui.getToolsExpanded() ?? false,
 			});

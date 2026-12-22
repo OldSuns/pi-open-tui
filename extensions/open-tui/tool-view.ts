@@ -749,7 +749,7 @@ export function registerToolView(pi: ExtensionAPI, getView: () => ToolViewConfig
 	pi.registerToolRenderer((toolName, next) => {
 		const native = next();
 		const view = getView();
-		if ((view.mode !== "compact" && view.mode !== "grouped") || view.exclude.includes(toolName)) return native;
+		if ((view.mode !== "compact" && view.mode !== "minimal") || view.exclude.includes(toolName)) return native;
 		const sourceInfo = OWNED_TOOLS.has(toolName) || view.extensionTools && FFF_TOOLS.has(toolName)
 			? pi.getAllTools().find((tool) => tool.name === toolName)?.sourceInfo : undefined;
 		const builtin = OWNED_TOOLS.has(toolName) && sourceInfo?.source === "builtin";
