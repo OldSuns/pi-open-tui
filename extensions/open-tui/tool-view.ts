@@ -129,6 +129,36 @@ export function tailLines(text: string, count: number): string[] {
 	return tailResultLines({ content: [{ type: "text", text }], details: undefined }, count);
 }
 
+function hasSplitCsiOpener(content: ToolResult["content"], blockIndex: number, lineStart: number): boolean {
+	let i = blockIndex;
+	let pos = lineStart > 0 ? lineStart - 1 : 0;
+	if (lineStart === 0) {
+		i--;
+		while (i >= 0 && content[i]?.type !== "text") i--;
+		if (i < 0) return false;
+		pos = (content[i] as { type: "text"; text: string }).text.length;
+	}
+	while (i >= 0) {
+		const block = content[i];
+		if (block?.type !== "text") {
+			i--;
+			continue;
+		}
+		const text = block.text;
+		while (pos > 0) {
+			const ch = text[pos - 1]!;
+			if (ch === "\n" || ch === "\r" || (ch >= " " && ch <= "?")) pos--;
+			else break;
+		}
+		if (text.endsWith("\x1b[", pos)) return true;
+		if (pos > 0) return false;
+		i--;
+		while (i >= 0 && content[i]?.type !== "text") i--;
+		if (i >= 0) pos = (content[i] as { type: "text"; text: string }).text.length;
+	}
+	return false;
+}
+
 /** Blocks are separated by a newline in textOutput. Clean only the rows needed for the live preview. */
 export function tailResultLines(result: ToolResult, count: number): string[] {
 	const lines: string[] = [];
@@ -145,13 +175,9 @@ export function tailResultLines(result: ToolResult, count: number): string[] {
 			if (/\x07|\x1b[\\[]/.test(stripped)) return fullTail();
 			const line = cleanLine(stripped);
 			if (line.trim() && lines.push(line) === count) {
-				// Pi also accepts a CSI final byte on the next line. Check the preceding fragment at the cut.
-				if (/^[0-?]*[ -/]*[mGHJK]/.test(stripped)) {
-					const prior = result.content[i - 1];
-					const prefix = start ? text.slice(0, start - 1) : prior?.type === "text" ? prior.text : "";
-					let pos = prefix.length;
-					while (pos && prefix[pos - 1] >= " " && prefix[pos - 1] <= "?") pos--;
-					if (prefix.endsWith("\x1b[", pos)) return fullTail();
+				// Pi also accepts a CSI final byte on a later line. Check preceding rows and blocks at the cut.
+				if (/^[0-?]*[ -/]*[mGHJK]/.test(stripped) && hasSplitCsiOpener(result.content, i, start)) {
+					return fullTail();
 				}
 				return lines.reverse();
 			}

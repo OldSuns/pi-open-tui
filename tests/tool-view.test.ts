@@ -202,6 +202,16 @@ test("live tails skip empty frames, cross text and image blocks and preserve pro
 	assert.deepEqual(tailResultLines(text("a\nbefore\x1b]52;c;hidden\npayload\x07after\nb"), 3), ["a", "beforeafter", "b"]);
 	const split = { ...text(""), content: [...text("pre\x1b[31").content, ...text("mred").content] };
 	assert.deepEqual(tailResultLines(split, 1), ["prered"]);
+	assert.deepEqual(tailResultLines(text("pre\x1b[31\n\nmred\nx\ny"), 3), ["prered", "x", "y"]);
+	const splitAcrossImage: ToolResult = {
+		content: [
+			{ type: "text", text: "pre\x1b[31" },
+			{ type: "image", data: "AA==", mimeType: "image/png" },
+			{ type: "text", text: "\nmred\nx\ny" },
+		],
+		details: undefined,
+	};
+	assert.deepEqual(tailResultLines(splitAcrossImage, 3), ["prered", "x", "y"]);
 	assert.deepEqual(tailResultLines(text("old" + "\r".repeat(20_000) + "last\r\r"), 1), ["last"]);
 });
 
