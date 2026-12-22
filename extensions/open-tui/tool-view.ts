@@ -75,7 +75,7 @@ function cleanOutput(text: string): string {
 			return frames.slice(frames.lastIndexOf("\r") + 1);
 		})
 		.join("\n")
-		.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFF9-\uFFFB]/g, "");
+		.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\uFFF9-\uFFFB]/g, "");
 }
 
 export function textOutput(result: ToolResult): string {

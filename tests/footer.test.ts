@@ -1607,6 +1607,50 @@ test("status sanitising removes complete string control sequences", () => {
 		assert.equal(sanitizeStatusPreservingStyles(`before${control}after`), "before after");
 	}
 	assert.equal(sanitizeStatusPreservingStyles("before\x1bPunterminated"), "before");
+	assert.equal(sanitizeStatusPreservingStyles("\x1bc\x1bP+q544e\x1b\\ok"), "ok");
+	assert.equal(sanitizeStatusPreservingStyles("\x1b\x1b[32m[2Aok\x1b[0m"), "\x1b[32m[2Aok\x1b[0m");
+});
+
+test("stripAnsi and truncateBranch neutralize nested CSI, 8-bit C1, DCS/SOS/PM/APC/OSC, and ESC sequences", () => {
+	const hasRawEscapeOrC1 = (value: string) => /[\x1b\x7f-\x9f]/.test(value);
+	const cases: Array<[string, string]> = [
+		["\x1b\x1b[0m[2Aok", "ok"],
+		["\x1b[31\x1b[0mmok", "ok"],
+		["\x9b\x9b0m2Aok", "ok"],
+		["\x9d0;MARKER\x9cok", "ok"],
+		["\x9d0;MARKER\x07ok", "ok"],
+		["\x90+q544e\x9cok", "ok"],
+		["\x98sos payload\x9cok", "ok"],
+		["\x9epm payload\x9cok", "ok"],
+		["\x9fapc payload\x9cok", "ok"],
+		["\x1bc\x1bP+q544e\x1b\\ok", "ok"],
+		["\x1bXsos\x1b\\\x1b^pm\x1b\\\x1b_apc\x1b\\ok", "ok"],
+		["\x1b_pi:c\x07ok", "ok"],
+		["\x1b7\x1b(Bhello\t世界\nline2", "hello\t世界\nline2"],
+		["orphan\x1b\x80\x85\x9aend", "orphanend"],
+		["before\x9funterminated", "before"],
+	];
+	for (const [input, expected] of cases) {
+		const stripped = stripAnsi(input);
+		assert.equal(stripped, expected, `stripAnsi(${JSON.stringify(input)})`);
+		assert.equal(hasRawEscapeOrC1(stripped), false, `raw escape/C1 leaked from ${JSON.stringify(input)}`);
+	}
+
+	// Adversarially deep nested CSI must converge in bounded linear time with no raw ESC/C1 bytes.
+	const deepNested = `${"\x1b".repeat(5000)}${"[0m".repeat(5000)}ok`;
+	const deepStripped = stripAnsi(deepNested);
+	assert.equal(hasRawEscapeOrC1(deepStripped), false);
+	assert.ok(deepStripped.endsWith("ok"));
+
+	// truncateBranch strips escape sequences, C0, DEL, and C1 controls before measuring width.
+	assert.equal(truncateBranch("\x1b\x1b[0m[2Afeat/test", 40), "feat/test");
+	assert.equal(truncateBranch("\x9d0;MARKER\x9cfeat/\x07\x7ftest\x85", 40), "feat/test");
+	assert.equal(truncateBranch("\x1bc\x1bP+q544e\x1b\\fix/中文分支名稱", 10), "fix/中...");
+	for (const branch of ["\x1b\x1b[0m[2Afeat/test", "\x9b\x9b0m2Afeat/test", "\x9d0;MARKER\x9cfeat/test", "a\x00\x07\x1f\x7f\x80\x9fb"]) {
+		const truncated = truncateBranch(branch, 20);
+		assert.equal(hasRawEscapeOrC1(truncated), false);
+		assert.equal(/[\x00-\x1f\x7f-\x9f]/.test(truncated), false);
+	}
 });
 
 test("status rows ignore empty entries and isolate styled text in the model row", () => {

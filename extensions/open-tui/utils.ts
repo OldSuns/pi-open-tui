@@ -2,21 +2,36 @@ import path, { isAbsolute, relative, resolve, sep } from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import {
-	stripTerminalSequences as stripTerminalSequencesFromTui,
 	truncateToWidth,
 	visibleWidth,
 } from "@earendil-works/pi-tui";
 
 export { truncateToWidth, visibleWidth };
 
-// pi-tui handles the common ANSI/OSC/APC forms. Keep a generic CSI pass for
-// valid sequences whose final byte is outside its intentionally narrow set.
-const CSI_SEQUENCE = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g;
+// Shared grammar for 7-bit and 8-bit ANSI escape sequences:
+// CSI, string-terminated DCS/SOS/PM/APC and OSC, plus nF and 2-byte ESC forms
+// (e.g. RIS \x1bc, DECSC \x1b7, charset \x1b(B). Bare \x1b[ is excluded from the
+// final branch so nested CSI reconstructions collapse cleanly across passes.
+const TERMINAL_ESCAPE_SEQUENCE_SOURCE = [
+	String.raw`(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]`,
+	String.raw`(?:\x1bP|\x90|\x1bX|\x98|\x1b\^|\x9e)[\s\S]*?(?:\x1b\\|\x9c|$)`,
+	String.raw`(?:\x1b\]|\x9d|\x1b_|\x9f)[\s\S]*?(?:\x07|\x1b\\|\x9c|$)`,
+	String.raw`\x1b(?:[ -/]+[0-~]|[0-Z\\-~])`,
+].join("|");
+const TERMINAL_ESCAPE_SEQUENCE = new RegExp(TERMINAL_ESCAPE_SEQUENCE_SOURCE, "g");
+const HAS_ESCAPE_OR_C1 = /[\x1b\x80-\x9f]/;
+const ORPHAN_ESCAPE_OR_C1 = /[\x1b\x80-\x9f]/g;
+const MAX_STRIP_PASSES = 16;
 
 export function stripAnsi(text: string): string {
-	// Remove CSI first so pi-tui's parser cannot mistake an unsupported CSI
-	// final byte for part of a later sequence and swallow intervening text.
-	return stripTerminalSequencesFromTui(text.replace(CSI_SEQUENCE, ""));
+	if (!HAS_ESCAPE_OR_C1.test(text)) return text;
+	let current = text;
+	for (let pass = 0; pass < MAX_STRIP_PASSES; pass++) {
+		const next = current.replace(TERMINAL_ESCAPE_SEQUENCE, "");
+		if (next === current) break;
+		current = next;
+	}
+	return current.replace(ORPHAN_ESCAPE_OR_C1, "");
 }
 
 export function formatCwd(cwd: string): string {
@@ -37,7 +52,8 @@ export function basenamePath(value: string, pathStyle = path): string {
 
 /** Truncate branch names from the end so prefixes like `fix/` stay visible. */
 export function truncateBranch(branch: string, maxLen: number): string {
-	return stripAnsi(truncateToWidth(branch, Math.max(0, maxLen), "..."));
+	const sanitized = stripAnsi(branch).replace(/[\x00-\x1f\x7f-\x9f]/g, "");
+	return stripAnsi(truncateToWidth(sanitized, Math.max(0, maxLen), "..."));
 }
 
 export function truncatePath(value: string, maxLen: number, pathStyle = path): string {
@@ -317,7 +333,7 @@ export function sanitizeStatus(text: string): string {
 // One status token is an SGR sequence, another escape sequence, or one control
 // character. SGR carries colours. Everything else moves the cursor or rewrites
 // the terminal, so it must never reach the footer row.
-const STATUS_TOKEN = /(?:\x1b\[|\x9b)[0-?]*[ -/]*m|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|(?:\x1bP|\x90|\x1bX|\x98|\x1b\^|\x9e|\x1b_|\x9f)[\s\S]*?(?:\x1b\\|\x9c|$)|(?:\x1b\]|\x9d)[\s\S]*?(?:\x07|\x1b\\|\x9c|$)|\x1b[@-Z\\_]|[\u0000-\u001f\u007f-\u009f]/g;
+const STATUS_TOKEN = new RegExp(`${TERMINAL_ESCAPE_SEQUENCE_SOURCE}|[\\u0000-\\u001f\\u007f-\\u009f]`, "g");
 const SGR_TOKEN = /^(?:\x1b\[|\x9b)[0-9;:]*m$/;
 const SGR_SEQUENCE = /(?:\x1b\[|\x9b)[0-9;:]*m/;
 

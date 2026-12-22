@@ -185,6 +185,52 @@ test("output cleaning preserves text between CSI sequences and the latest CR fra
 	assert.equal(summarizeError("read", text(output)), "first red");
 });
 
+test("tool output cleaning blocks nested CSI, 8-bit C1, DCS/OSC/APC/PM/SOS, RIS, and DEL across helpers and generic cards", () => {
+	const hasRawEscapeOrC1 = (value: string) => /[\x1b\x7f-\x9f]/.test(value);
+	const payloads = [
+		"\x1b\x1b[0m[2Aok",
+		"\x9b\x9b0m2Aok",
+		"\x9d0;MARKER\x9cok",
+		"\x90+q544e\x9cok",
+		"\x98sos\x9cok",
+		"\x9epm\x9cok",
+		"\x9fapc\x9cok",
+		"\x1bc\x1bP+q544e\x1b\\ok",
+		"\x7f\x80\x85\x9aok",
+	];
+	for (const payload of payloads) {
+		assert.equal(textOutput(text(payload)), "ok", `textOutput(${JSON.stringify(payload)})`);
+		assert.equal(hasRawEscapeOrC1(textOutput(text(payload))), false);
+		assert.deepEqual(tailLines(`line1\n${payload}`, 2), ["line1", "ok"]);
+		assert.equal(hasRawEscapeOrC1(tailLines(`line1\n${payload}`, 2).join("\n")), false);
+		const errorSummary = summarizeError("bash", text(`${payload} error\n\nCommand exited with code 1`));
+		assert.equal(hasRawEscapeOrC1(errorSummary), false);
+		assert.ok(errorSummary.includes("ok error"));
+	}
+
+	// Preserve printable Unicode, tabs, and newlines in textOutput.
+	assert.equal(textOutput(text("col1\t中文\nline2\x7f\x9d0;title\x9c")), "col1\t中文\nline2");
+
+	// Expanded genericCall and genericResult cards also sanitize through cleanOutput.
+	const compact = createCompactRenderers("custom_tool", undefined, glyphs, undefined, true);
+	const callRendered = compact.renderCall!(
+		{ query: "\x1b\x1b[0m[2Asearch\x9d0;MARKER\x9c\x7f" },
+		theme,
+		context({ expanded: true }),
+	).render(120).join("\n");
+	assert.equal(hasRawEscapeOrC1(callRendered), false);
+	assert.ok(callRendered.includes("search"));
+
+	const resultRendered = compact.renderResult!(
+		text("\x9b\x9b0m2Aresult\x1bc\x1bP+q544e\x1b\\\x7f"),
+		{ expanded: true, isPartial: false },
+		theme,
+		context({ expanded: true }),
+	).render(120).join("\n");
+	assert.equal(hasRawEscapeOrC1(resultRendered), false);
+	assert.ok(resultRendered.includes("result"));
+});
+
 test("call details are sanitized before coloring without changing native arguments", () => {
 	const unsafe = "first\x1b]52;c;Y2xpcA==\x07\x1b]52;c;Y2xpcA==\x1b\\\nsecond";
 	for (const [toolName, args] of [
