@@ -522,7 +522,7 @@ export interface CompactRendererMeta {
 	toolName: string;
 	generic: boolean;
 	fffKind?: "grep" | "find";
-	summarize(result: ToolResult, args: Args, durationMs?: number): string;
+	summarize(result: ToolResult, args: Args, durationMs?: number, isError?: boolean): string;
 	isCancelled(result: ToolResult): boolean;
 	hasNestedFailure(result: ToolResult): boolean;
 }
@@ -708,9 +708,10 @@ export function createCompactRenderers(
 		toolName,
 		generic,
 		fffKind: fff,
-		summarize(result, args, durationMs) {
+		summarize(result, args, durationMs, isError) {
 			const timed = isShell || lazyNative;
 			const duration = timed && durationMs !== undefined ? ` · ${formatElapsed(durationMs)}` : "";
+			if (isError) return summarizeError(generic ? "" : toolName, result, duration);
 			return generic ? summarizeExtension(result, duration)
 				: isCodemode ? summarizeCodemode(result, duration)
 					: summarizeResult(toolName, result, args) + duration;

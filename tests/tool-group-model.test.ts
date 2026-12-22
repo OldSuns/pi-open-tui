@@ -61,14 +61,12 @@ test("absorbs only assistants leading to a tool, including empty messages with t
 	]);
 });
 
-test("visible messages, errors, unknown components and native or expanded tools break groups", () => {
+test("visible messages, unknown components, images, and native or expanded tools break groups", () => {
 	const boundaries: TranscriptItemSnapshot[] = [
 		assistant({ hasVisibleText: true, hasHiddenThinking: true }),
-		assistant({ hasVisibleThinking: true }),
+		assistant({ hasVisibleThinking: true, hasGlobalVisibleThinking: true }),
 		assistant({ hasErrorStop: true }),
 		{ kind: "other", ref: {} },
-		tool("bash", { isError: true }),
-		tool("bash", { isCancelled: true }),
 		tool("read", { hasImages: true }),
 		tool("edit", { expanded: true }),
 		tool("write", { managed: false }),
@@ -174,13 +172,73 @@ test("orphaned pending tools stay passthrough in idle sessions and when a later 
 	assert.deepEqual(partitionTranscript([staleTail], working), [{ kind: "passthrough", ref: staleTail.ref }]);
 });
 
-test("codemode with a caught nested error breaks out instead of folding as success", () => {
+test("failed, cancelled, and nested-failure calls stay grouped with mutually exclusive summary counts", () => {
 	const before = tool("read");
-	const failedNested = tool("codemode", { hasNestedFailure: true });
+	const failedBash = tool("bash", { isError: true });
+	const failedCodemode = tool("codemode", { isError: true, isCancelled: true, hasNestedFailure: true });
+	const warnedCodemode = tool("codemode", { isCancelled: true, hasNestedFailure: true });
+	const runningCodemode = tool("codemode", { isPartial: true, hasNestedFailure: true });
 	const after = tool("read");
-	const segments = partitionTranscript([before, failedNested, after], idle);
-	assert.deepEqual(segments.map((s) => s.kind), ["group", "passthrough", "group"]);
-	assert.deepEqual(segments[1], { kind: "passthrough", ref: failedNested.ref });
+
+	const segments = partitionTranscript([before, failedBash, failedCodemode, warnedCodemode, after], idle);
+	assert.equal(segments.length, 1);
+	const run = group(segments[0]);
+	assert.deepEqual(run.tools, [before, failedBash, failedCodemode, warnedCodemode, after]);
+
+	// Top-level isError counts once as failed; outer success with nested error/cancel counts once as warning; running calls don't count yet.
+	const counts = summarizeGroupCounts([before, failedBash, failedCodemode, warnedCodemode, runningCodemode]);
+	assert.equal(counts.failed, 2);
+	assert.equal(counts.warnings, 1);
+
+	// Single-kind edit/write/read groups with failures avoid claiming success and ignore failed edit diffs.
+	const failedEdit = buildGroupSummary([
+		tool("edit", { isError: true, diffAdded: 10, diffRemoved: 2 }),
+		tool("edit", { diffAdded: 3, diffRemoved: 1 }),
+	]);
+	assert.equal(failedEdit.headline, "2 edits");
+	assert.equal(failedEdit.failedCount, 1);
+	assert.equal(failedEdit.diffAdded, 3);
+	assert.equal(failedEdit.diffRemoved, 1);
+	assert.equal(buildGroupSummary([tool("write", { isError: true })]).headline, "1 write");
+	assert.equal(buildGroupSummary([tool("read", { isError: true })]).headline, "1 read");
+	assert.equal(buildGroupSummary([tool("read"), tool("grep", { isError: true })]).headline, "Worked");
+});
+
+test("local visible thinking stays in group while global visible thinking stays only for expanded members", () => {
+	const a1 = assistant({ hasVisibleThinking: true, hasGlobalVisibleThinking: false });
+	const t1 = tool("read");
+	const a2 = assistant({ hasVisibleThinking: true, hasGlobalVisibleThinking: false });
+	const t2 = tool("bash");
+
+	// Locally clicked thinking stays in group both expanded and folded.
+	const localExpanded = partitionTranscript([a1, t1, a2, t2], { ...idle, expandedGroups: new WeakSet([t1.ref]) });
+	assert.equal(localExpanded.length, 1);
+	assert.deepEqual(group(localExpanded[0]).members, [a1.ref, t1.ref, a2.ref, t2.ref]);
+	const localFolded = partitionTranscript([a1, t1, a2, t2], idle);
+	assert.equal(localFolded.length, 1);
+	assert.equal(group(localFolded[0]).state, "folded");
+
+	// Globally visible thinking stays inside only when recorded in expandedMembers, so expanding group B never swallows group A.
+	const g1 = assistant({ hasVisibleThinking: true, hasGlobalVisibleThinking: true });
+	const g2 = assistant({ hasVisibleThinking: true, hasGlobalVisibleThinking: true });
+	const keptInExpanded = partitionTranscript([g1, t1, g2, t2], {
+		...idle,
+		expandedGroups: new WeakSet([t1.ref]),
+		expandedMembers: new WeakSet([g1.ref, t1.ref, g2.ref, t2.ref]),
+	});
+	assert.equal(keptInExpanded.length, 1);
+	assert.equal(group(keptInExpanded[0]).state, "expanded");
+	assert.deepEqual(group(keptInExpanded[0]).members, [g1.ref, t1.ref, g2.ref, t2.ref]);
+
+	const expandBOnly = partitionTranscript([g1, t1, g2, t2], {
+		...idle,
+		expandedGroups: new WeakSet([t2.ref]),
+		expandedMembers: new WeakSet([t2.ref]),
+	});
+	assert.deepEqual(expandBOnly.map((s) => s.kind), ["passthrough", "group", "passthrough", "group"]);
+	assert.equal(group(expandBOnly[1]).state, "folded");
+	assert.equal(group(expandBOnly[3]).state, "expanded");
+	assert.deepEqual(group(expandBOnly[3]).members, [t2.ref]);
 });
 
 test("merging an expanded trailing group after hiding thinking preserves its expanded state", () => {

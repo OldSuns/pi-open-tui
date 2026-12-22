@@ -111,9 +111,9 @@ Recognized `@ff-labs/pi-fff` installations receive dedicated search summaries: `
 
 When `toolView.mode` is `"minimal"`, [tool-group.ts](../extensions/open-tui/tool-group.ts) and [tool-group-model.ts](../extensions/open-tui/tool-group-model.ts) decorate Pi's transcript `chatContainer` in display order without mutating `chatContainer.children` or underlying session data. Both `render()` and `handleMouse()` delegate to a shadow `Container` so Pi's native hit-testing, `Ctrl+O` expansion, `Ctrl+T` thinking toggle, Copy buttons, and HTML export stay intact.
 
-- **Boundaries**: Any visible assistant text, visible or locally expanded thinking block, user message, error/cancelled tool call, inline image, excluded/unmanaged tool, or unknown component ends the current group and renders in place. Hidden thinking placeholders and empty tool-only assistant turns bridge adjacent managed calls.
-- **Live vs. folded**: While active, a group renders a live rolling tree window of the 3 most recent calls (expanding up to 5 when more calls run concurrently) plus up to 3 lines of live shell tail output. Once settled (or once visible assistant text follows), it folds to a single summary line with semantic counts, cumulative `edit` diff stats (never fabricating `+N` lines for `write`), and wall-clock elapsed time only when observed live. Narrow widths drop lower-priority breakdown parts first while keeping total calls and edit/write summaries visible.
-- **Expansion and fallback**: Clicking a group header expands it in place to compact rows (preserving edit/write previews and native per-tool click-to-expand); manually expanded groups are never auto-collapsed. Global `Ctrl+O` bypasses grouping. If Pi's container layout is unrecognized, rendering falls back cleanly to standard compact rows.
+- **Boundaries**: Any visible assistant text, globally visible thinking block outside an already-expanded group, assistant error/length stop, user message, inline image, excluded/unmanaged tool, or unknown component ends the current group and renders in place. Hidden thinking placeholders, locally expanded thinking inside a group, empty tool-only assistant turns, and managed failed/warning tool calls stay inside the group.
+- **Live vs. folded**: While active, a group renders a live rolling tree window of the 3 most recent calls (expanding up to 5 when more calls run concurrently) plus up to 3 lines of live shell tail output shared across the group, while surfacing whole-group failure/warning counts in the `Working` header. Once settled (or once visible assistant text follows), it folds to a single summary line with semantic counts, cumulative successful `edit` diff stats (never fabricating `+N` lines for `write`), failure/warning badges, and wall-clock elapsed time only when every member was observed live. Narrow widths drop lower-priority breakdown parts first while preserving failure/warning counts, total calls, and edit/write summaries.
+- **Expansion and fallback**: Clicking a group header expands it in place to compact rows (preserving edit/write previews, native per-tool click-to-expand, and in-place thinking expansion beneath `▾ Worked`); manually expanded groups are never auto-collapsed. Global `Ctrl+O` bypasses grouping. If Pi's container layout is unrecognized, rendering falls back cleanly to standard compact rows.
 
 ### Copy-button behavior
 
@@ -244,9 +244,9 @@ Python 版本检测要求 `ctx.isProjectTrusted()` 返回 `true`：
 
 当 `toolView.mode` 为 `"minimal"` 时，[tool-group.ts](../extensions/open-tui/tool-group.ts) 与 [tool-group-model.ts](../extensions/open-tui/tool-group-model.ts) 仅在展示层装饰 Pi 的 `chatContainer`，绝不修改原 `chatContainer.children` 或底层会话数据。`render()` 与 `handleMouse()` 同步委托给同一份镜像 `Container`，确保 Pi 原生点击坐标、`Ctrl+O` 展开、`Ctrl+T` 思考开关、复制按钮与 HTML 导出保持一致。
 
-- **分段边界**：任何可见助手正文、可见或手动点开的思考块、用户消息、失败/取消的工具调用、内联图片、被排除或未接管的工具以及未知组件都会立即断组并原位显示。已隐藏的思考占位和仅含工具调用的空助手轮次会透明桥接相邻的受管工具调用。
-- **运行态与折叠态**：运行中展示最近 3 条调用的实时树形滚动窗（并发运行超过 3 条时最多扩展至 5 条），并附带最多 3 行 Shell 实时尾行。任务结束或后续出现可见正文后，自动收拢为单行语义摘要，包含累计的 `edit` 真实增删行数（不为 `write` 伪造 `+N` 行数），且仅在实时观测到运行时显示墙钟耗时；窄屏优先保留总调用数和编辑/写入统计。
-- **展开与回退**：点击组头可就地展开为精简工具行（保留编辑/写入预览与单条原生点击展开），且手动展开的组不会被自动合上；全局 `Ctrl+O` 直接绕过分组折叠。若未识别到预期容器结构，自动安全回退为标准精简模式。
+- **分段边界**：任何可见助手正文、已展开组外的全局可见思考块、助手级错误/截断终止、用户消息、内联图片、被排除或未接管的工具以及未知组件都会断组并原位显示。已隐藏的思考占位、组内局部点开的思考、仅含工具调用的空助手轮次以及受管的失败/警告工具调用留在组内。
+- **运行态与折叠态**：运行中展示最近 3 条调用的实时树形滚动窗（并发运行超过 3 条时最多扩展至 5 条）以及全组共享的最多 3 行 Shell 实时尾行，并在 `Working` 头部持续汇总全组失败/警告数。任务结束或后续出现可见正文后，自动收拢为单行语义摘要，包含累计的成功 `edit` 真实增删行数（不为 `write` 伪造 `+N` 行数）、失败/警告标记，且仅在所有成员都实时观测到运行时显示墙钟耗时；窄屏优先保留失败/警告计数、总调用数和编辑/写入统计。
+- **展开与回退**：点击组头可就地展开为精简工具行（保留编辑/写入预览、单条原生点击展开，以及在 `▾ Worked` 下方原位展开思考内容），且手动展开的组不会被自动合上；全局 `Ctrl+O` 直接绕过分组折叠。若未识别到预期容器结构，自动安全回退为标准精简模式。
 
 ### 复制按钮行为
 

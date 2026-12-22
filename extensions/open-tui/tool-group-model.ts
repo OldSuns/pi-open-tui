@@ -35,6 +35,8 @@ export interface AssistantItemSnapshot {
 	ref: object;
 	hasVisibleText: boolean;
 	hasVisibleThinking: boolean;
+	/** True when thinking is visible globally (Ctrl+T / default show-thinking), not only via local click. */
+	hasGlobalVisibleThinking?: boolean;
 	hasHiddenThinking: boolean;
 	isStreaming: boolean;
 	hasErrorStop: boolean;
@@ -72,6 +74,8 @@ export interface PartitionOptions {
 	isAgentWorking: boolean;
 	toolsExpanded: boolean;
 	expandedGroups: { has(key: object): boolean };
+	/** Member refs belonging to currently expanded groups; keeps globally visible thinking in place. */
+	expandedMembers?: { has(ref: object): boolean };
 }
 
 function isUnfinished(tool: ToolItemSnapshot): boolean {
@@ -82,12 +86,28 @@ function isRunning(tool: ToolItemSnapshot): boolean {
 	return isUnfinished(tool);
 }
 
-function isQuietAssistant(item: TranscriptItemSnapshot): boolean {
-	return item.kind === "assistant" && !item.hasVisibleText && !item.hasVisibleThinking && !item.hasErrorStop;
+function isToolOnlyAssistant(item: TranscriptItemSnapshot): item is AssistantItemSnapshot {
+	return item.kind === "assistant" && !item.hasVisibleText && !item.hasErrorStop;
 }
 
-function isHardBoundary(item: TranscriptItemSnapshot): boolean {
-	return item.kind === "other" || (item.kind === "assistant" && !isQuietAssistant(item));
+function hasGlobalVisibleThinking(item: AssistantItemSnapshot): boolean {
+	return item.hasGlobalVisibleThinking ?? item.hasVisibleThinking;
+}
+
+function isAbsorbableAssistant(
+	item: TranscriptItemSnapshot,
+	expandedMembers?: { has(ref: object): boolean },
+): item is AssistantItemSnapshot {
+	if (!isToolOnlyAssistant(item)) return false;
+	if (!hasGlobalVisibleThinking(item)) return true;
+	return expandedMembers?.has(item.ref) === true;
+}
+
+function isHardBoundary(
+	item: TranscriptItemSnapshot,
+	expandedMembers?: { has(ref: object): boolean },
+): boolean {
+	return item.kind === "other" || (item.kind === "assistant" && !isAbsorbableAssistant(item, expandedMembers));
 }
 
 function isOrphanedPending(tool: ToolItemSnapshot, index: number, activeTailStart: number, isAgentWorking: boolean): boolean {
@@ -105,9 +125,6 @@ function isEligibleTool(
 ): item is ToolItemSnapshot {
 	return item.kind === "tool"
 		&& item.managed
-		&& !item.isError
-		&& !item.isCancelled
-		&& !item.hasNestedFailure
 		&& !item.hasImages
 		&& !isOrphanedPending(item, index, activeTailStart, isAgentWorking);
 }
@@ -120,12 +137,12 @@ export function partitionTranscript(
 
 	// Keep the last group live between requests, even while Pi renders a separate thinking peek.
 	let tail = items.length;
-	while (tail > 0 && isQuietAssistant(items[tail - 1])) tail--;
+	while (tail > 0 && isAbsorbableAssistant(items[tail - 1], options.expandedMembers)) tail--;
 
-	// Any unfinished, unstarted tool before the latest non-quiet boundary belongs to an earlier turn.
+	// Any unfinished, unstarted tool before the latest non-absorbable boundary belongs to an earlier turn.
 	let activeTailStart = 0;
 	for (let i = items.length - 1; i >= 0; i--) {
-		if (isHardBoundary(items[i])) {
+		if (isHardBoundary(items[i], options.expandedMembers)) {
 			activeTailStart = i + 1;
 			break;
 		}
@@ -135,10 +152,29 @@ export function partitionTranscript(
 	let index = 0;
 	while (index < items.length) {
 		const current = items[index];
-		const startsWithQuiet = isQuietAssistant(current);
+		const startsWithAssistant = isAbsorbableAssistant(current, options.expandedMembers);
 		const startsWithTool = isEligibleTool(current, index, activeTailStart, options.isAgentWorking)
 			&& (!current.expanded || options.expandedGroups.has(current.ref));
-		if (!startsWithQuiet && !startsWithTool) {
+		if (!startsWithAssistant && !startsWithTool) {
+			segments.push({ kind: "passthrough", ref: items[index++].ref });
+			continue;
+		}
+
+		// Look ahead across the maximal contiguous candidate span to see if any member tool anchors
+		// an expanded group. This keeps an earlier individually-expanded tool from splitting an
+		// expanded run and ensures globally visible thinking is never absorbed into a folded/live run.
+		let runExpanded = false;
+		for (let probe = index; probe < items.length; probe++) {
+			const item = items[probe];
+			if (isAbsorbableAssistant(item, options.expandedMembers)) continue;
+			if (!isEligibleTool(item, probe, activeTailStart, options.isAgentWorking)) break;
+			if (options.expandedGroups.has(item.ref)) {
+				runExpanded = true;
+				break;
+			}
+		}
+
+		if (!runExpanded && isToolOnlyAssistant(current) && hasGlobalVisibleThinking(current)) {
 			segments.push({ kind: "passthrough", ref: items[index++].ref });
 			continue;
 		}
@@ -146,24 +182,17 @@ export function partitionTranscript(
 		const start = index;
 		let end = start;
 		let key: object | undefined;
-		let runExpanded = false;
 		const tools: ToolItemSnapshot[] = [];
 		while (index < items.length) {
 			const item = items[index];
-			if (isQuietAssistant(item)) {
+			if (isAbsorbableAssistant(item, options.expandedMembers)) {
+				if (!runExpanded && hasGlobalVisibleThinking(item)) break;
 				index++;
 				continue;
 			}
 			if (!isEligibleTool(item, index, activeTailStart, options.isAgentWorking)) break;
-			const isExpandedAnchor = options.expandedGroups.has(item.ref);
-			if (!key) {
-				if (item.expanded && !isExpandedAnchor) break;
-				key = item.ref;
-				runExpanded = isExpandedAnchor;
-			} else {
-				if (isExpandedAnchor) runExpanded = true;
-				else if (item.expanded && !runExpanded) break;
-			}
+			if (!runExpanded && item.expanded) break;
+			key ??= item.ref;
 			tools.push(item);
 			index++;
 			end = index;
@@ -246,6 +275,8 @@ export interface GroupSummaryCounts {
 	codemodes: number;
 	toolSearches: number;
 	others: number;
+	failed: number;
+	warnings: number;
 	diffAdded: number;
 	diffRemoved: number;
 	hasDiff: boolean;
@@ -269,12 +300,17 @@ function isLineCount(value: number | undefined): value is number {
 export function summarizeGroupCounts(tools: readonly ToolItemSnapshot[]): GroupSummaryCounts {
 	const counts: GroupSummaryCounts = {
 		total: tools.length, reads: 0, searches: 0, shells: 0, edits: 0, writes: 0,
-		codemodes: 0, toolSearches: 0, others: 0, diffAdded: 0, diffRemoved: 0, hasDiff: false,
+		codemodes: 0, toolSearches: 0, others: 0, failed: 0, warnings: 0,
+		diffAdded: 0, diffRemoved: 0, hasDiff: false,
 	};
 	for (const tool of tools) {
 		const kind = classifyToolKind(tool.toolName, tool.generic, tool.fffKind);
 		counts[COUNT_FIELDS[kind]]++;
-		if (kind === "edit" && isLineCount(tool.diffAdded) && isLineCount(tool.diffRemoved)) {
+		if (!isRunning(tool)) {
+			if (tool.isError) counts.failed++;
+			else if (tool.isCancelled || tool.hasNestedFailure) counts.warnings++;
+		}
+		if (kind === "edit" && !tool.isError && isLineCount(tool.diffAdded) && isLineCount(tool.diffRemoved)) {
 			counts.diffAdded += tool.diffAdded;
 			counts.diffRemoved += tool.diffRemoved;
 			counts.hasDiff = true;
@@ -292,6 +328,8 @@ export interface GroupSummaryParts {
 	hasDiff: boolean;
 	editCount: number;
 	writeCount: number;
+	failedCount: number;
+	warningCount: number;
 }
 
 function plural(count: number, one: string, many = `${one}s`): string {
@@ -300,16 +338,17 @@ function plural(count: number, one: string, many = `${one}s`): string {
 
 export function buildGroupSummary(tools: readonly ToolItemSnapshot[]): GroupSummaryParts {
 	const counts = summarizeGroupCounts(tools);
-	const { total, reads, searches, shells, edits, writes, codemodes, toolSearches, others } = counts;
+	const { total, reads, searches, shells, edits, writes, codemodes, toolSearches, others, failed, warnings } = counts;
+	const hasIssues = failed > 0 || warnings > 0;
 	let headline = "Worked";
 	const details: string[] = [];
-	if (total && reads === total) headline = `Read ${plural(reads, "file")}`;
+	if (total && reads === total) headline = hasIssues ? plural(reads, "read") : `Read ${plural(reads, "file")}`;
 	else if (total && shells === total) headline = `Ran ${plural(shells, "command")}`;
-	else if (total && edits === total) headline = `Edited ${plural(edits, "file")}`;
-	else if (total && writes === total) headline = `Wrote ${plural(writes, "file")}`;
+	else if (total && edits === total) headline = hasIssues ? plural(edits, "edit") : `Edited ${plural(edits, "file")}`;
+	else if (total && writes === total) headline = hasIssues ? plural(writes, "write") : `Wrote ${plural(writes, "file")}`;
 	else if (total && codemodes === total) headline = `Ran ${plural(codemodes, "script")}`;
 	else {
-		if (searches && reads + searches === total) headline = "Explored";
+		if (searches && reads + searches === total && !hasIssues) headline = "Explored";
 		if (reads) details.push(plural(reads, "read"));
 		if (searches) details.push(plural(searches, "search", "searches"));
 		if (shells) details.push(plural(shells, "shell"));
@@ -323,6 +362,7 @@ export function buildGroupSummary(tools: readonly ToolItemSnapshot[]): GroupSumm
 		headline, details, compactHeadline: plural(total, "call"),
 		diffAdded: counts.diffAdded, diffRemoved: counts.diffRemoved, hasDiff: counts.hasDiff,
 		editCount: edits, writeCount: writes,
+		failedCount: failed, warningCount: warnings,
 	};
 }
 

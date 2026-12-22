@@ -5,7 +5,7 @@ import { Container, ScrollView, Text, TuiAltScreen, VStack, visibleWidth, type T
 import { AssistantMessageComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/assistant-message.js";
 import { ToolExecutionComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/tool-execution.js";
 import { resolveGlyphs } from "../extensions/open-tui/icons.ts";
-import { findChatContainer, formatGroupHeaderLine, installToolGrouping } from "../extensions/open-tui/tool-group.ts";
+import { findChatContainer, formatGroupHeaderLine, installToolGrouping, renderLiveGroupLines } from "../extensions/open-tui/tool-group.ts";
 import { buildGroupSummary } from "../extensions/open-tui/tool-group-model.ts";
 import { createCompactRenderers } from "../extensions/open-tui/tool-view.ts";
 import { stripAnsi } from "../extensions/open-tui/utils.ts";
@@ -297,7 +297,7 @@ test("live rolling window shows 3 recent calls, expands up to 5 when concurrent,
 	grouping.cleanup();
 });
 
-test("errors, images, unmanaged tools, visible thinking, and write tools preserve safety boundaries", () => {
+test("images, unmanaged tools, visible thinking, and write tools preserve boundaries while errors fold in-group", () => {
 	const { tui, chatContainer } = createFakeTui(false);
 	const grouping = installToolGrouping({
 		getTui: () => tui,
@@ -328,15 +328,25 @@ test("errors, images, unmanaged tools, visible thinking, and write tools preserv
 
 	for (const c of [okRead, errBash, imgRead, excluded, visibleThinking, writeTool]) chatContainer.addChild(c);
 
-	const rendered = chatContainer.render(100).map(stripAnsi).join("\n");
-	assert.match(rendered, /▸ Read 1 file/);
-	assert.match(rendered, /Bash\(false\)/);
-	assert.match(rendered, /Exited with code 1/);
+	const foldedLines = chatContainer.render(100).map(stripAnsi);
+	const rendered = foldedLines.join("\n");
+	// Read + failed Bash fold into one group with an error count; images, unmanaged tools, and global visible thinking stay outside.
+	assert.match(rendered, /▸ Worked · 1 read · 1 shell · 1 failed/);
+	assert.doesNotMatch(rendered, /Bash\(false\)/);
 	assert.match(rendered, /Read\(pic\.png\)/);
 	assert.match(rendered, /NATIVE:read/);
 	assert.match(rendered, /Visible thought/);
 	assert.match(rendered, /▸ Wrote 1 file/);
 	assert.doesNotMatch(rendered, /Wrote 1 file \(\+/);
+
+	// Expanding the group reveals the failed compact row in place.
+	const groupRow = foldedLines.findIndex((line) => line.includes("▸ Worked · 1 read · 1 shell · 1 failed"));
+	assert.ok(groupRow >= 0);
+	assert.equal(chatContainer.handleMouse(clickAt(4, groupRow, 100, foldedLines.length))?.handled, true);
+	const expanded = chatContainer.render(100).map(stripAnsi).join("\n");
+	assert.match(expanded, /▾ Worked · 1 read · 1 shell · 1 failed/);
+	assert.match(expanded, /Bash\(false\)/);
+	assert.match(expanded, /Exited with code 1/);
 
 	grouping.cleanup();
 });
@@ -570,7 +580,7 @@ test("splitting and merging via Ctrl+T recomputes exact group durations and pres
 	grouping.cleanup();
 });
 
-test("codemode with caught nested error stays visible as compact warning instead of folding", () => {
+test("codemode with caught nested error folds with warning count and expands to compact warning", () => {
 	const { tui, chatContainer } = createFakeTui(false);
 	const grouping = installToolGrouping({
 		getTui: () => tui,
@@ -592,10 +602,18 @@ test("codemode with caught nested error stays visible as compact warning instead
 	});
 	chatContainer.addChild(cm);
 
-	const rendered = chatContainer.render(100).map(stripAnsi).join("\n");
-	assert.doesNotMatch(rendered, /▸ Ran 1 script/);
-	assert.match(rendered, /Codemode\(/);
-	assert.match(rendered, /1 failed/);
+	const foldedLines = chatContainer.render(100).map(stripAnsi);
+	const folded = foldedLines.join("\n");
+	assert.match(folded, /▸ Ran 1 script · 1 warning/);
+	assert.doesNotMatch(folded, /Codemode\(/);
+
+	const headerRow = foldedLines.findIndex((line) => line.includes("▸ Ran 1 script"));
+	assert.ok(headerRow >= 0);
+	assert.equal(chatContainer.handleMouse(clickAt(4, headerRow, 100, foldedLines.length))?.handled, true);
+	const expanded = chatContainer.render(100).map(stripAnsi).join("\n");
+	assert.match(expanded, /▾ Ran 1 script · 1 warning/);
+	assert.match(expanded, /Codemode\(/);
+	assert.match(expanded, /1 failed/);
 
 	grouping.cleanup();
 });
@@ -747,6 +765,264 @@ test("settled group mixing untimed historical tools with timed live tools omits 
 	assert.ok(header, `expected folded mixed group header, got:\n${settled.join("\n")}`);
 	assert.match(header, /▸ Worked · 1 read · 1 shell/);
 	assert.doesNotMatch(header, /\d+(?:\.\d+)?(?:ms|s)/, "mixed historical + live group should not report partial span");
+
+	grouping.cleanup();
+});
+
+test("expanding thinking inside an expanded group keeps header above thinking on local click and Ctrl+T", () => {
+	const { tui, chatContainer } = createFakeTui(false);
+	const grouping = installToolGrouping({
+		getTui: () => tui,
+		getTheme: () => plainTheme,
+		getGlyphs: unicodeGlyphs,
+		isEnabled: () => true,
+		isAgentWorking: () => false,
+		getToolsExpanded: () => false,
+	});
+
+	const a1 = makeAssistant([
+		{ type: "thinking", thinking: "First internal thought" },
+		{ type: "toolCall", id: "th-1", name: "read", arguments: { path: "/repo/a.ts" } },
+	], { hideThinking: true });
+	const t1 = makeTool(tui, "read", "th-1", { path: "/repo/a.ts" }, {
+		finalResult: { content: [{ type: "text", text: "a" }] },
+	});
+	const a2 = makeAssistant([
+		{ type: "thinking", thinking: "Second internal thought" },
+		{ type: "toolCall", id: "th-2", name: "bash", arguments: { command: "echo hi" } },
+	], { hideThinking: true });
+	const t2 = makeTool(tui, "bash", "th-2", { command: "echo hi" }, {
+		finalResult: { content: [{ type: "text", text: "hi\n" }] },
+	});
+	const reply = makeAssistant([{ type: "text", text: "Middle reply." }], { hideThinking: true });
+	const a3 = makeAssistant([
+		{ type: "thinking", thinking: "Folded group thought" },
+		{ type: "toolCall", id: "th-3", name: "read", arguments: { path: "/repo/c.ts" } },
+	], { hideThinking: true });
+	const t3 = makeTool(tui, "read", "th-3", { path: "/repo/c.ts" }, {
+		finalResult: { content: [{ type: "text", text: "c" }] },
+	});
+	for (const c of [a1, t1, a2, t2, reply, a3, t3]) chatContainer.addChild(c);
+
+	// Expand the first group.
+	const foldedLines = chatContainer.render(100).map(stripAnsi);
+	const groupRow = foldedLines.findIndex((line) => line.includes("▸ Worked · 1 read · 1 shell"));
+	assert.ok(groupRow >= 0);
+	assert.equal(chatContainer.handleMouse(clickAt(4, groupRow, 100, foldedLines.length))?.handled, true);
+
+	// Click both Thinking... labels inside the expanded group (first and middle assistant).
+	for (const expectedThought of ["First internal thought", "Second internal thought"]) {
+		const lines = chatContainer.render(100).map(stripAnsi);
+		const thinkingRow = lines.findIndex((line) => line.includes("Thinking..."));
+		assert.ok(thinkingRow > 0, `expected Thinking... row, got:\n${lines.join("\n")}`);
+		assert.equal(chatContainer.handleMouse(clickAt(2, thinkingRow, 100, lines.length))?.handled, true);
+		const afterClick = chatContainer.render(100).map(stripAnsi);
+		const headerIdx = afterClick.findIndex((line) => line.includes("▾ Worked · 1 read · 1 shell"));
+		const thoughtIdx = afterClick.findIndex((line) => line.includes(expectedThought));
+		assert.ok(headerIdx >= 0 && thoughtIdx > headerIdx,
+			`header must stay above expanded thinking:\n${afterClick.join("\n")}`);
+	}
+
+	// Collapsing ▾ Worked folds locally expanded thinking cleanly without leaving it dangling outside.
+	const expandedLines = chatContainer.render(100).map(stripAnsi);
+	const expandedHeaderRow = expandedLines.findIndex((line) => line.includes("▾ Worked · 1 read · 1 shell"));
+	assert.equal(chatContainer.handleMouse(clickAt(4, expandedHeaderRow, 100, expandedLines.length))?.handled, true);
+	const reFoldedLines = chatContainer.render(100).map(stripAnsi);
+	const reFolded = reFoldedLines.join("\n");
+	assert.match(reFolded, /▸ Worked · 1 read · 1 shell/);
+	assert.doesNotMatch(reFolded, /First internal thought|Second internal thought/);
+
+	// Re-expanding restores the locally expanded thinking still underneath ▾ Worked.
+	const reFoldedRow = reFoldedLines.findIndex((line) => line.includes("▸ Worked · 1 read · 1 shell"));
+	assert.equal(chatContainer.handleMouse(clickAt(4, reFoldedRow, 100, reFoldedLines.length))?.handled, true);
+	const reExpanded = chatContainer.render(100).map(stripAnsi);
+	const reHeaderIdx = reExpanded.findIndex((line) => line.includes("▾ Worked · 1 read · 1 shell"));
+	const reThought1Idx = reExpanded.findIndex((line) => line.includes("First internal thought"));
+	const reThought2Idx = reExpanded.findIndex((line) => line.includes("Second internal thought"));
+	assert.ok(reHeaderIdx >= 0 && reThought1Idx > reHeaderIdx && reThought2Idx > reThought1Idx);
+
+	// Global Ctrl+T keeps thinking in place inside the ALREADY-expanded group while revealing thinking on the folded group.
+	for (const a of [a1, a2, a3]) a.setHideThinkingBlock(false);
+	const ctrlTLines = chatContainer.render(100).map(stripAnsi);
+	const ctrlTHeaderIdx = ctrlTLines.findIndex((line) => line.includes("▾ Worked · 1 read · 1 shell"));
+	const ctrlTThought1Idx = ctrlTLines.findIndex((line) => line.includes("First internal thought"));
+	const ctrlTThought2Idx = ctrlTLines.findIndex((line) => line.includes("Second internal thought"));
+	const foldedThoughtIdx = ctrlTLines.findIndex((line) => line.includes("Folded group thought"));
+	const foldedGroupIdx = ctrlTLines.findIndex((line) => line.includes("▸ Read 1 file"));
+	assert.ok(ctrlTHeaderIdx >= 0 && ctrlTThought1Idx > ctrlTHeaderIdx && ctrlTThought2Idx > ctrlTThought1Idx,
+		`Ctrl+T should keep expanded group header above thinking:\n${ctrlTLines.join("\n")}`);
+	assert.ok(foldedThoughtIdx >= 0 && foldedGroupIdx > foldedThoughtIdx,
+		`Ctrl+T should still surface thinking above folded groups:\n${ctrlTLines.join("\n")}`);
+
+	// Collapsing the expanded group while Ctrl+T is ON releases its globally visible thinking.
+	assert.equal(chatContainer.handleMouse(clickAt(4, ctrlTHeaderIdx, 100, ctrlTLines.length))?.handled, true);
+	const afterCollapseUnderCtrlT = chatContainer.render(100).map(stripAnsi);
+	const collapsedThought1 = afterCollapseUnderCtrlT.findIndex((line) => line.includes("First internal thought"));
+	const collapsedRead1 = afterCollapseUnderCtrlT.findIndex((line) => line.includes("▸ Read 1 file"));
+	assert.ok(collapsedThought1 >= 0 && collapsedRead1 > collapsedThought1);
+
+	grouping.cleanup();
+});
+
+test("in-group errors surface in live header after scrolling out, trim long args, and survive narrow headers", () => {
+	const { tui, chatContainer } = createFakeTui(false);
+	let working = true;
+	const grouping = installToolGrouping({
+		getTui: () => tui,
+		getTheme: () => plainTheme,
+		getGlyphs: unicodeGlyphs,
+		isEnabled: () => true,
+		isAgentWorking: () => working,
+		getToolsExpanded: () => false,
+	});
+	grouping.beginRun();
+
+	const longCmd = "echo " + "x".repeat(80) + " && exit 1";
+	grouping.noteRunToolCall("e1");
+	const failedBash = makeTool(tui, "bash", "e1", { command: longCmd }, {
+		executionStarted: true,
+		finalResult: { content: [{ type: "text", text: "expected failure\n\nCommand exited with code 1" }], isError: true },
+	});
+	chatContainer.addChild(failedBash);
+
+	// Narrow live render keeps the error reason visible by trimming the long command argument first.
+	const narrowLive = chatContainer.render(52).map(stripAnsi).join("\n");
+	assert.match(narrowLive, /● Working · 1 call · 1 failed/);
+	assert.match(narrowLive, /✗ Bash\(/);
+	assert.match(narrowLive, /Exited with code 1/);
+
+	// Add 4 more calls so the failed call scrolls out of the 3-row live window; Working header still reports 1 failed.
+	for (let i = 2; i <= 5; i++) {
+		grouping.noteRunToolCall(`e${i}`);
+		chatContainer.addChild(makeTool(tui, "read", `e${i}`, { path: `/repo/f${i}.ts` }, {
+			executionStarted: true,
+			finalResult: { content: [{ type: "text", text: "ok" }] },
+		}));
+	}
+	const scrolledLive = chatContainer.render(80).map(stripAnsi).join("\n");
+	assert.match(scrolledLive, /● Working · 5 calls · 1 failed/);
+	assert.match(scrolledLive, /… 2 earlier calls/);
+
+	// Settle -> folded header retains failure count even on narrow widths (and ASCII uses xN).
+	working = false;
+	const settled = chatContainer.render(100).map(stripAnsi).join("\n");
+	assert.match(settled, /▸ Worked · 4 reads · 1 shell · 1 failed/);
+
+	const warnSummary = buildGroupSummary([
+		{ kind: "tool", ref: {}, toolName: "bash", toolCallId: "1", managed: true, generic: false, expanded: false, isPartial: false, executionStarted: true, hasResult: true, isError: true, isCancelled: false, hasImages: false, detail: "false", summary: "Exited with code 1", liveTail: [] },
+		{ kind: "tool", ref: {}, toolName: "codemode", toolCallId: "2", managed: true, generic: false, expanded: false, isPartial: false, executionStarted: true, hasResult: true, isError: false, isCancelled: false, hasNestedFailure: true, hasImages: false, detail: "run()", summary: "Done", liveTail: [] },
+		{ kind: "tool", ref: {}, toolName: "read", toolCallId: "3", managed: true, generic: false, expanded: false, isPartial: false, executionStarted: true, hasResult: true, isError: false, isCancelled: false, hasImages: false, detail: "a.ts", summary: "5 lines", liveTail: [] },
+	]);
+	const narrowHeader = stripAnsi(formatGroupHeaderLine(warnSummary, plainTheme, unicodeGlyphs(), false, 18, 1));
+	assert.ok(visibleWidth(narrowHeader) <= 18);
+	assert.match(narrowHeader, /✗1 !1/);
+	const asciiNarrowHeader = stripAnsi(formatGroupHeaderLine(warnSummary, plainTheme, asciiGlyphs(), false, 18, 1));
+	assert.ok(visibleWidth(asciiNarrowHeader) <= 18);
+	assert.match(asciiNarrowHeader, /x1 !1/);
+
+	// Ultra-narrow live Working header (14 cols) preserves both failure and warning counts in Unicode and ASCII.
+	const liveSegment = {
+		kind: "group" as const,
+		key: {},
+		state: "live" as const,
+		settled: false,
+		hiddenThinkingCount: 0,
+		members: [],
+		tools: [
+			{ kind: "tool" as const, ref: {}, toolName: "bash", toolCallId: "1", managed: true, generic: false, expanded: false, isPartial: false, executionStarted: true, hasResult: true, isError: true, isCancelled: false, hasImages: false, detail: "false", summary: "Exited with code 1", liveTail: [] },
+			{ kind: "tool" as const, ref: {}, toolName: "codemode", toolCallId: "2", managed: true, generic: false, expanded: false, isPartial: false, executionStarted: true, hasResult: true, isError: false, isCancelled: true, hasImages: false, detail: "await bash({ command: '" + "y".repeat(40) + "' })", summary: "Done · 1 call · 1 cancelled", liveTail: [] },
+		],
+	};
+	const tinyUnicode = renderLiveGroupLines(liveSegment, plainTheme, unicodeGlyphs(), 14, 1, true, "1.2s").map(stripAnsi);
+	assert.ok(visibleWidth(tinyUnicode[1]!) <= 14);
+	assert.match(tinyUnicode[1]!, /● ✗1 !1/);
+	const tinyAscii = renderLiveGroupLines(liveSegment, plainTheme, asciiGlyphs(), 14, 1, true, "1.2s").map(stripAnsi);
+	assert.ok(visibleWidth(tinyAscii[1]!) <= 14);
+	assert.match(tinyAscii[1]!, /\* x1 !1/);
+	// When the full warning summary fits at 52 cols, keep "1 cancelled" intact by trimming long codemode args.
+	const warningAscii = renderLiveGroupLines(liveSegment, plainTheme, asciiGlyphs(), 52, 1, true, "1.2s").map(stripAnsi).join("\n");
+	assert.match(warningAscii, /! Codemode.*Done · 1 call · 1 cancelled/);
+
+	grouping.cleanup();
+});
+
+test("expanded group splits, merged trailing anchor clicks, Ctrl+O round-trip, and failed edit/codemode stay accurate", () => {
+	const { tui, chatContainer } = createFakeTui(false);
+	let toolsExpanded = false;
+	const grouping = installToolGrouping({
+		getTui: () => tui,
+		getTheme: () => plainTheme,
+		getGlyphs: unicodeGlyphs,
+		isEnabled: () => true,
+		isAgentWorking: () => false,
+		getToolsExpanded: () => toolsExpanded,
+	});
+
+	// 1. With Ctrl+T ON, expanding only group 3 does not swallow groups 1 or 2; merging then clicking tool 2 keeps the whole expanded group intact.
+	const a1 = makeAssistant([{ type: "thinking", thinking: "T1" }, { type: "toolCall", id: "m1", name: "read", arguments: { path: "/repo/1.ts" } }], { hideThinking: false });
+	const t1 = makeTool(tui, "read", "m1", { path: "/repo/1.ts" }, { finalResult: { content: [{ type: "text", text: "1" }] } });
+	const a2 = makeAssistant([{ type: "thinking", thinking: "T2" }, { type: "toolCall", id: "m2", name: "read", arguments: { path: "/repo/2.ts" } }], { hideThinking: false });
+	const t2 = makeTool(tui, "read", "m2", { path: "/repo/2.ts" }, { finalResult: { content: [{ type: "text", text: "2" }] } });
+	const a3 = makeAssistant([{ type: "thinking", thinking: "T3" }, { type: "toolCall", id: "m3", name: "read", arguments: { path: "/repo/3.ts" } }], { hideThinking: false });
+	const t3 = makeTool(tui, "read", "m3", { path: "/repo/3.ts" }, { finalResult: { content: [{ type: "text", text: "3" }] } });
+	for (const c of [a1, t1, a2, t2, a3, t3]) chatContainer.addChild(c);
+
+	const splitCtrlT = chatContainer.render(100).map(stripAnsi);
+	let thirdGroupRow = -1;
+	for (let i = splitCtrlT.length - 1; i >= 0; i--) {
+		if (splitCtrlT[i]!.includes("▸ Read 1 file")) {
+			thirdGroupRow = i;
+			break;
+		}
+	}
+	assert.ok(thirdGroupRow >= 0);
+	assert.equal(chatContainer.handleMouse(clickAt(4, thirdGroupRow, 100, splitCtrlT.length))?.handled, true);
+	const onlyThirdExpanded = chatContainer.render(100).map(stripAnsi).join("\n");
+	assert.equal(onlyThirdExpanded.match(/▸ Read 1 file/g)?.length, 2, "groups 1 and 2 must remain folded");
+	assert.match(onlyThirdExpanded, /▾ Read 1 file/);
+
+	// Hide thinking (Ctrl+T OFF) -> merges into one expanded group; expand t2 natively -> must NOT collapse [a1, t1].
+	for (const a of [a1, a2, a3]) a.setHideThinkingBlock(true);
+	assert.match(chatContainer.render(100).map(stripAnsi).join("\n"), /▾ Read 3 files/);
+	t2.setExpanded(true);
+	const afterTool2Expand = chatContainer.render(100).map(stripAnsi).join("\n");
+	assert.match(afterTool2Expand, /▾ Read 3 files/);
+	assert.doesNotMatch(afterTool2Expand, /▸ Read 1 file/);
+
+	// Ctrl+T ON keeps all 3 thinking blocks inside the expanded group, and Ctrl+O ON -> OFF preserves that state.
+	for (const a of [a1, a2, a3]) a.setHideThinkingBlock(false);
+	const ctrlTAfterMerge = chatContainer.render(100).map(stripAnsi);
+	const headerIdx = ctrlTAfterMerge.findIndex((line) => line.includes("▾ Read 3 files"));
+	const t1Idx = ctrlTAfterMerge.findIndex((line) => line.includes("T1"));
+	assert.ok(headerIdx >= 0 && t1Idx > headerIdx);
+
+	toolsExpanded = true;
+	assert.doesNotMatch(chatContainer.render(100).map(stripAnsi).join("\n"), /▾ Read 3 files/);
+	toolsExpanded = false;
+	const afterCtrlO = chatContainer.render(100).map(stripAnsi);
+	assert.ok(afterCtrlO.findIndex((line) => line.includes("▾ Read 3 files")) < afterCtrlO.findIndex((line) => line.includes("T1")));
+
+	// 2. If a middle tool completes with an inline image and splits an expanded group, stale expandedMembers must NOT swallow T1 into the newly folded leading group under Ctrl+T.
+	t2.setExpanded(false);
+	t2.updateResult({ content: [{ type: "image", data: "AA==", mimeType: "image/png" }], isError: false }, false);
+	const afterImageSplit = chatContainer.render(100).map(stripAnsi);
+	const t1ThoughtIdx = afterImageSplit.findIndex((line) => line.includes("T1"));
+	const t1FoldedIdx = afterImageSplit.findIndex((line) => line.includes("▸ Read 1 file"));
+	const t3ExpandedIdx = afterImageSplit.findIndex((line) => line.includes("▾ Read 1 file"));
+	const t3ThoughtIdx = afterImageSplit.findIndex((line) => line.includes("T3"));
+	assert.ok(t1ThoughtIdx >= 0 && t1FoldedIdx > t1ThoughtIdx,
+		`global thinking T1 must surface above newly split folded group:\n${afterImageSplit.join("\n")}`);
+	assert.ok(t3ExpandedIdx >= 0 && t3ThoughtIdx > t3ExpandedIdx,
+		`still-expanded trailing group must keep T3 below header:\n${afterImageSplit.join("\n")}`);
+
+	// 3. Real failed edit (with diff details) reports neutral "1 edit · 1 failed" with no diff badge, and failed codemode reports its error.
+	chatContainer.children.length = 0;
+	chatContainer.addChild(makeTool(tui, "edit", "fe-1", { path: "/repo/a.ts" }, {
+		finalResult: { content: [{ type: "text", text: "match failed" }], details: { diff: "-1 a\n+1 b" }, isError: true },
+	}));
+	const failedEditOut = chatContainer.render(100).map(stripAnsi).join("\n");
+	assert.match(failedEditOut, /▸ 1 edit · 1 failed/);
+	assert.doesNotMatch(failedEditOut, /Edited|\+1/);
 
 	grouping.cleanup();
 });

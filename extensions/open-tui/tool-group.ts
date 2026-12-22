@@ -15,6 +15,7 @@ import {
 	formatElapsedCompact,
 	partitionTranscript,
 	selectLiveWindow,
+	summarizeGroupCounts,
 	type GroupSummaryParts,
 	type ToolGroupSegment,
 	type ToolItemSnapshot,
@@ -295,8 +296,8 @@ function snapshotTool(component: ToolComponentInternals, inCurrentRun?: boolean)
 		? result.durationMs
 		: undefined;
 	const detail = sanitizeStatus(generic ? genericDetail(args, cwd) : callDetail(component.toolName, args, cwd));
-	const summary = !isPartial && result && !isError && meta
-		? sanitizeStatus(meta.summarize(result, args, durationMs))
+	const summary = !isPartial && result && meta
+		? sanitizeStatus(meta.summarize(result, args, durationMs, isError))
 		: "";
 	const isShell = !generic && (component.toolName === "bash" || component.toolName === "powershell");
 	const liveTail = isPartial && result && isShell
@@ -395,6 +396,7 @@ function snapshotAssistant(component: AssistantComponentInternals): TranscriptIt
 		ref: component,
 		hasVisibleText,
 		hasVisibleThinking,
+		hasGlobalVisibleThinking: !hideDefault && hasVisibleThinking,
 		hasHiddenThinking,
 		isStreaming: component.isStreaming === true,
 		hasErrorStop,
@@ -439,9 +441,24 @@ export function formatGroupHeaderLine(
 	const diff = formatDiffBadge(summary, theme);
 	const duration = elapsed ? ` · ${elapsed}` : "";
 	const budget = Math.max(0, width);
+	const sep = theme.fg(baseColor, " · ");
+	const statusParts: string[] = [];
+	const compactStatusParts: string[] = [];
+	if (summary.failedCount > 0) {
+		statusParts.push(theme.fg("error", `${summary.failedCount} failed`));
+		compactStatusParts.push(theme.fg("error", `${ascii ? "x" : "✗"}${summary.failedCount}`));
+	}
+	if (summary.warningCount > 0) {
+		statusParts.push(theme.fg("warning", plural(summary.warningCount, "warning")));
+		compactStatusParts.push(theme.fg("warning", `!${summary.warningCount}`));
+	}
+	const hasStatus = statusParts.length > 0;
+	const statusSuffix = hasStatus ? sep + statusParts.join(sep) : "";
+	const compactStatusSuffix = hasStatus ? sep + compactStatusParts.join(" ") : "";
 	const build = (body: string, includeDiff: boolean, includeDuration: boolean): string =>
 		pad + theme.fg(baseColor, `${chevron} ${body}`)
 		+ (includeDiff ? diff : "")
+		+ statusSuffix
 		+ (includeDuration && duration ? theme.fg(baseColor, duration) : "");
 
 	// Insert the diff right next to the edit detail when mixed, or right after the headline when pure edit.
@@ -455,9 +472,9 @@ export function formatGroupHeaderLine(
 			}
 			return theme.fg(baseColor, item);
 		});
-		const separator = theme.fg(baseColor, " · ");
 		return pad + theme.fg(baseColor, `${chevron} ${summary.headline}`)
-			+ separator + renderedDetails.join(separator)
+			+ sep + renderedDetails.join(sep)
+			+ statusSuffix
 			+ (includeDuration && duration ? theme.fg(baseColor, duration) : "");
 	};
 
@@ -468,10 +485,10 @@ export function formatGroupHeaderLine(
 
 	const buildCompact = (includeTail: boolean, includeDiff: boolean, includeDuration: boolean): string => {
 		if (includeTail && summary.editCount > 0 && summary.writeCount > 0 && includeDiff) {
-			const sep = theme.fg(baseColor, " · ");
 			return pad + theme.fg(baseColor, `${chevron} ${summary.compactHeadline}`)
 				+ sep + theme.fg(baseColor, plural(summary.editCount, "edit")) + diff
 				+ sep + theme.fg(baseColor, plural(summary.writeCount, "write"))
+				+ statusSuffix
 				+ (includeDuration && duration ? theme.fg(baseColor, duration) : "");
 		}
 		return build(summary.compactHeadline + (includeTail ? compactTail : ""), includeDiff, includeDuration);
@@ -483,6 +500,10 @@ export function formatGroupHeaderLine(
 		...(compactTail ? [buildCompact(true, summary.hasDiff, true), buildCompact(true, summary.hasDiff, false)] : []),
 		...(summary.hasDiff ? [buildCompact(false, true, false)] : []),
 		buildCompact(false, false, false),
+		...(hasStatus ? [
+			pad + theme.fg(baseColor, `${chevron} ${summary.compactHeadline}`) + compactStatusSuffix,
+			pad + theme.fg(baseColor, `${chevron} `) + compactStatusParts.join(" "),
+		] : []),
 	];
 	for (const candidate of candidates) {
 		if (visibleWidth(candidate) <= budget) return candidate;
@@ -506,14 +527,40 @@ export function renderLiveGroupLines(
 ): string[] {
 	const ascii = icons.toolResult === "`-";
 	const pad = " ".repeat(padWidth);
+	const budget = Math.max(0, width);
 	const dotColor: ThemeColor = pulseBright ? "accent" : "dim";
-	const header = pad
+	const counts = summarizeGroupCounts(segment.tools);
+	const headerStatus: string[] = [];
+	const compactHeaderStatus: string[] = [];
+	if (counts.failed > 0) {
+		headerStatus.push(theme.fg("error", `${counts.failed} failed`));
+		compactHeaderStatus.push(theme.fg("error", `${ascii ? "x" : "✗"}${counts.failed}`));
+	}
+	if (counts.warnings > 0) {
+		headerStatus.push(theme.fg("warning", plural(counts.warnings, "warning")));
+		compactHeaderStatus.push(theme.fg("warning", `!${counts.warnings}`));
+	}
+	const headerSep = theme.fg("dim", " · ");
+	const headerPrefix = pad
 		+ theme.fg(dotColor, icons.toolCall) + " "
-		+ theme.fg("toolTitle", theme.bold("Working"))
-		+ theme.fg("dim", ` · ${plural(segment.tools.length, "call")}${elapsed ? ` · ${elapsed}` : ""}`);
+		+ theme.fg("toolTitle", theme.bold("Working"));
+	const callCount = theme.fg("dim", ` · ${plural(segment.tools.length, "call")}`);
+	const fullStatus = headerStatus.length > 0 ? headerSep + headerStatus.join(headerSep) : "";
+	const shortStatus = compactHeaderStatus.length > 0 ? headerSep + compactHeaderStatus.join(" ") : "";
+	const headerCandidates = [
+		headerPrefix + callCount + fullStatus + (elapsed ? theme.fg("dim", ` · ${elapsed}`) : ""),
+		headerPrefix + callCount + fullStatus,
+		...(shortStatus ? [
+			headerPrefix + callCount + shortStatus,
+			headerPrefix + shortStatus,
+			pad + theme.fg(dotColor, icons.toolCall) + " " + compactHeaderStatus.join(" "),
+		] : []),
+	];
+	const header = headerCandidates.find((candidate) => visibleWidth(candidate) <= budget)
+		?? truncateToWidth(headerCandidates[headerCandidates.length - 1]!, budget, "…");
 
 	const selection = selectLiveWindow(segment.tools);
-	const rows: string[] = ["", truncateToWidth(header, Math.max(0, width), "…")];
+	const rows: string[] = ["", header];
 	const midBranch = ascii ? "|-  " : "├  ";
 	const endBranch = ascii ? "`-  " : "└  ";
 	const contRail = ascii ? "|   " : "│  ";
@@ -524,7 +571,7 @@ export function renderLiveGroupLines(
 		if (selection.hiddenEarlier > 0) parts.push(`${plural(selection.hiddenEarlier, "earlier call")}`);
 		if (selection.hiddenRunning > 0) parts.push(`${selection.hiddenRunning} more running`);
 		const hint = `${pad}  ${theme.fg("dim", `${midBranch}${ascii ? "..." : "…"} ${parts.join(" · ")}`)}`;
-		rows.push(truncateToWidth(hint, Math.max(0, width), "…"));
+		rows.push(truncateToWidth(hint, budget, "…"));
 	}
 
 	// Allocate at most LIVE_TAIL_LINES across visible running shells so concurrent shells stay bounded.
@@ -562,20 +609,43 @@ export function renderLiveGroupLines(
 				+ theme.fg("toolTitle", label)
 				+ (detail ? theme.fg("muted", detail) : "")
 				+ (toolElapsed ? theme.fg("dim", toolElapsed) : "");
-			rows.push(truncateToWidth(line, Math.max(0, width), "…"));
+			rows.push(truncateToWidth(line, budget, "…"));
 			const allocated = tailAllocations[i]!;
 			if (allocated > 0) {
 				for (const tail of tool.liveTail.slice(-allocated)) {
 					const tailLine = `${pad}  ${theme.fg("dim", rail)}  ${theme.fg("toolOutput", tail)}`;
-					rows.push(truncateToWidth(tailLine, Math.max(0, width), "…"));
+					rows.push(truncateToWidth(tailLine, budget, "…"));
 				}
+			}
+		} else if (tool.isError || tool.isCancelled || tool.hasNestedFailure) {
+			const tone: ThemeColor = tool.isError ? "error" : "warning";
+			const statusIcon = tool.isError ? (ascii ? "x " : "✗ ") : "! ";
+			const prefix = `${pad}  ${theme.fg("dim", branch)}${theme.fg(tone, statusIcon)}`;
+			const labelPart = theme.fg(tool.isError ? "toolTitle" : "dim", label);
+			const summaryPart = tool.summary ? theme.fg(tone, ` · ${tool.summary}`) : "";
+			const fullLine = prefix + labelPart + (detail ? theme.fg("muted", detail) : "") + summaryPart;
+			if (visibleWidth(fullLine) <= budget || !tool.detail || !summaryPart) {
+				rows.push(truncateToWidth(fullLine, budget, "…"));
+			} else {
+				// Trim long arguments first so the full error/warning summary stays intact whenever it fits,
+				// and split remaining width when the summary itself exceeds the available row budget.
+				const remaining = Math.max(0, budget - visibleWidth(prefix + labelPart));
+				const summaryWidth = visibleWidth(summaryPart);
+				const summaryReserve = summaryWidth <= remaining
+					? summaryWidth
+					: Math.min(summaryWidth, Math.max(24, Math.floor(remaining * 0.6)));
+				const detailBudget = Math.max(0, remaining - summaryReserve);
+				const fittedDetail = detailBudget >= 6
+					? theme.fg("muted", `(${truncateToWidth(tool.detail, detailBudget - 2, "…")})`)
+					: "";
+				rows.push(truncateToWidth(prefix + labelPart + fittedDetail + summaryPart, budget, "…"));
 			}
 		} else {
 			const summaryText = tool.summary ? ` · ${tool.summary}` : "";
 			const line = `${pad}  ${theme.fg("dim", branch)}`
 				+ theme.fg("success", `${icons.done} `)
 				+ theme.fg("dim", `${label}${detail}${summaryText}`);
-			rows.push(truncateToWidth(line, Math.max(0, width), "…"));
+			rows.push(truncateToWidth(line, budget, "…"));
 		}
 	}
 	return rows;
@@ -621,7 +691,7 @@ class GroupCardComponent implements Component {
 		}
 		const summary = buildGroupSummary(this.segment.tools);
 		const expanded = this.segment.state === "expanded";
-		const signature = `${expanded ? 1 : 0}\0${this.padWidth}\0${this.elapsed ?? ""}\0${summary.headline}\0${summary.compactHeadline}\0${summary.details.join("|")}\0${summary.hasDiff ? 1 : 0}\0${summary.diffAdded}\0${summary.diffRemoved}\0${summary.editCount}\0${summary.writeCount}`;
+		const signature = `${expanded ? 1 : 0}\0${this.padWidth}\0${this.elapsed ?? ""}\0${summary.headline}\0${summary.compactHeadline}\0${summary.details.join("|")}\0${summary.hasDiff ? 1 : 0}\0${summary.diffAdded}\0${summary.diffRemoved}\0${summary.editCount}\0${summary.writeCount}\0${summary.failedCount}\0${summary.warningCount}`;
 		if (
 			this.cache
 			&& this.cache.width === width
@@ -679,8 +749,9 @@ export function installToolGrouping(options: {
 	let restoreContainer: (() => void) | undefined;
 	let shadowContainer = new Container();
 	let expandedGroups = new WeakSet<object>();
+	let expandedMembers = new WeakSet<object>();
 	let segmentTimings = new WeakMap<object, SegmentTiming>();
-	let widgets = new WeakMap<object, { card: GroupCardComponent; region: MouseRegion; latestTools: ToolItemSnapshot[] }>();
+	let widgets = new WeakMap<object, { card: GroupCardComponent; region: MouseRegion; latestTools: ToolItemSnapshot[]; latestMembers: object[] }>();
 	let currentRunToolIds: Set<string> | undefined;
 	let pulseTimer: ReturnType<typeof setInterval> | undefined;
 	let pulseBright = true;
@@ -712,14 +783,15 @@ export function installToolGrouping(options: {
 		}
 	};
 
-	const getWidget = (key: object): { card: GroupCardComponent; region: MouseRegion; latestTools: ToolItemSnapshot[] } => {
+	const getWidget = (key: object): { card: GroupCardComponent; region: MouseRegion; latestTools: ToolItemSnapshot[]; latestMembers: object[] } => {
 		let entry = widgets.get(key);
 		if (!entry) {
 			const card = new GroupCardComponent(options.getTheme, options.getGlyphs);
-			const holder: { card: GroupCardComponent; region: MouseRegion; latestTools: ToolItemSnapshot[] } = {
+			const holder: { card: GroupCardComponent; region: MouseRegion; latestTools: ToolItemSnapshot[]; latestMembers: object[] } = {
 				card,
 				region: undefined as unknown as MouseRegion,
 				latestTools: [],
+				latestMembers: [],
 			};
 			holder.region = new MouseRegion(card, (event) => {
 				if (!installed || !options.isEnabled()) return undefined;
@@ -732,8 +804,10 @@ export function installToolGrouping(options: {
 				if (anyExpanded) {
 					expandedGroups.delete(key);
 					for (const tool of holder.latestTools) expandedGroups.delete(tool.ref);
+					for (const member of holder.latestMembers) expandedMembers.delete(member);
 				} else {
 					expandedGroups.add(key);
+					for (const member of holder.latestMembers) expandedMembers.add(member);
 				}
 				card.invalidate();
 				options.getTui()?.requestRender();
@@ -805,13 +879,16 @@ export function installToolGrouping(options: {
 	};
 
 	const rebuildShadow = (container: ChatContainerInternals): boolean => {
+		const toolsExpanded = options.getToolsExpanded();
 		const snapshots = container.children.map((child) => snapshotChild(child, currentRunToolIds));
 		const segments = partitionTranscript(snapshots, {
 			isAgentWorking: options.isAgentWorking(),
-			toolsExpanded: options.getToolsExpanded(),
+			toolsExpanded,
 			expandedGroups,
+			expandedMembers,
 		});
 		const nextChildren: Component[] = [];
+		const nextExpandedMembers = toolsExpanded ? undefined : new WeakSet<object>();
 		let hasLive = false;
 		for (const segment of segments) {
 			if (segment.kind === "passthrough") {
@@ -821,16 +898,19 @@ export function installToolGrouping(options: {
 			if (segment.state === "live") hasLive = true;
 			const widget = getWidget(segment.key);
 			widget.latestTools = segment.tools;
+			widget.latestMembers = segment.members;
 			const padWidth = outputPadOf(segment.key);
 			const elapsed = resolveElapsed(segment);
 			widget.card.update(segment, padWidth, pulseBright, elapsed);
 			nextChildren.push(widget.region);
 			if (segment.state === "expanded") {
 				for (const member of segment.members) {
+					nextExpandedMembers?.add(member);
 					nextChildren.push(member as Component);
 				}
 			}
 		}
+		if (nextExpandedMembers) expandedMembers = nextExpandedMembers;
 		shadowContainer.children = nextChildren;
 		return hasLive;
 	};
@@ -928,6 +1008,7 @@ export function installToolGrouping(options: {
 	const resetSession = (): void => {
 		stopPulse();
 		expandedGroups = new WeakSet();
+		expandedMembers = new WeakSet();
 		segmentTimings = new WeakMap();
 		widgets = new WeakMap();
 		currentRunToolIds = undefined;
