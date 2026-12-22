@@ -295,6 +295,7 @@ export default function (pi: ExtensionAPI) {
 			state.lastDoneIn = Date.now() - state.workingSince;
 			state.workingSince = undefined;
 		}
+		toolGrouping?.endRun();
 		toolGrouping?.refresh();
 		requestFooterRender?.();
 	});

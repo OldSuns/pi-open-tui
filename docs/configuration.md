@@ -63,7 +63,7 @@ For example, the snippet below enables compact mode for all tools except `edit` 
 }
 ```
 
-Run `/reload` or start a new session to rebuild existing transcript rows with updated tool-view settings.
+Switching between **Compact** and **Minimal** immediately regroups existing tool rows managed by Open TUI. Run `/reload` or start a new session to rebuild all rows, including those created in **Native** mode.
 
 ### Footer options
 
@@ -188,7 +188,7 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 }
 ```
 
-修改工具视图相关设置后，执行 `/reload` 或新开会话即可让已有历史记录按新规则重建。
+在**精简**与**极简**之间切换时，Open TUI 已接管的工具行会立即重排。执行 `/reload` 或新开会话可按新设置重建所有工具行，包括原本以**原生**方式显示的行。
 
 ### 底栏选项
 

@@ -140,15 +140,26 @@ export function selectLiveWindow(
 	defaultLimit = DEFAULT_LIVE_WINDOW,
 	maxConcurrent = MAX_CONCURRENT_LIVE_WINDOW,
 ) {
-	const running = tools.reduce((count, tool) => count + Number(isRunning(tool)), 0);
+	let running = 0, queued = 0;
+	for (const tool of tools) {
+		if (!isRunning(tool)) continue;
+		if (tool.executionStarted) running++;
+		else queued++;
+	}
 	const hiddenRunning = Math.max(0, running - maxConcurrent);
-	const completedSlots = Math.max(0, defaultLimit - (running - hiddenRunning));
-	const hiddenEarlier = Math.max(0, tools.length - running - completedSlots);
-	// Skip the oldest calls of each kind without reordering interleaved completions.
+	const remaining = Math.max(0, defaultLimit - Math.min(running, maxConcurrent));
+	const hiddenQueued = Math.max(0, queued - remaining);
+	const completedSlots = Math.max(0, remaining - queued);
+	const hiddenEarlier = Math.max(0, tools.length - running - queued - completedSlots);
+	// Keep the next queued calls and newest runners/completions in transcript order.
 	let skipRunning = hiddenRunning;
+	let takeQueued = queued - hiddenQueued;
 	let skipCompleted = hiddenEarlier;
-	const visible = tools.filter((tool) => isRunning(tool) ? skipRunning-- <= 0 : skipCompleted-- <= 0);
-	return { visible, hiddenEarlier, hiddenRunning };
+	const visible = tools.filter((tool) => {
+		if (!isRunning(tool)) return skipCompleted-- <= 0;
+		return tool.executionStarted ? skipRunning-- <= 0 : takeQueued-- > 0;
+	});
+	return { visible, hiddenEarlier, hiddenRunning, hiddenQueued };
 }
 
 export function classifyToolKind(name: string, generic: boolean, fffKind?: "grep" | "find"): ToolKind {

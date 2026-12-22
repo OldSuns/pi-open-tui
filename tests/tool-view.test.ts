@@ -228,6 +228,12 @@ test("live tails follow Pi's CSI parser across the cut, including skipped progre
 	assert.deepEqual(tailResultLines(text("m0\x1b[31\nGred\nx\ny"), 3), ["m0red", "x", "y"]);
 	assert.deepEqual(tailResultLines(text("pre\x1b[31\nHdone\nmred\nx\ny"), 3), ["mred", "x", "y"]);
 	assert.deepEqual(tailResultLines(text("pre\x1b_hidden\npayload\x1b\\red\nx\ny"), 3), ["prered", "x", "y"]);
+	// Smuggled C1 controls cannot re-form CSI sequences after C0 removal, while valid C1 CSI and indentation stay clean.
+	assert.deepEqual(
+		tailResultLines(text("\t  kept\n\x9b\x0131mhello\n\x9b32mclean\x9b0m\n\x7f\x9b\x9d\n"), 3),
+		["\t  kept", "31mhello", "clean"],
+	);
+	assert.equal(textOutput(text("\x9b\x0131mhello\n\x9b32mclean\x9b0m")), "31mhello\nclean");
 });
 
 test("call details are sanitized before coloring without changing native arguments", () => {

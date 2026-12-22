@@ -306,6 +306,33 @@ test("live rolling window shows 3 recent calls, expands up to 5 when concurrent,
 	grouping.cleanup();
 });
 
+test("a serial batch keeps the executing shell and its output ahead of queued calls", (t) => {
+	const { tui, chatContainer } = createFakeTui();
+	const grouping = install(tui, { isAgentWorking: () => true });
+	t.after(grouping.cleanup);
+	grouping.beginRun();
+	const shells = Array.from({ length: 6 }, (_, i) => {
+		const id = "cmd" + i;
+		grouping.noteRunToolCall(id);
+		const shell = makeTool(tui, "bash", id, { command: id });
+		shell.setArgsComplete();
+		chatContainer.addChild(shell);
+		return shell;
+	});
+	shells[0].markExecutionStarted();
+	shells[0].updateResult({ ...output("active output"), isError: false }, true);
+	const first = render(chatContainer);
+	assertOrder(first, "3 more queued", "Bash(cmd0)", "active output", "Bash(cmd1)", "Bash(cmd2)");
+	assert.doesNotMatch(first.join("\n"), /cmd[3-5]|more running/);
+
+	shells[0].updateResult({ ...output("done"), isError: false });
+	shells[1].markExecutionStarted();
+	shells[1].updateResult({ ...output("next output"), isError: false }, true);
+	const next = render(chatContainer);
+	assertOrder(next, "1 earlier call · 2 more queued", "Bash(cmd1)", "next output", "Bash(cmd2)", "Bash(cmd3)");
+	assert.doesNotMatch(next.join("\n"), /cmd[045]|active output/);
+});
+
 test("live and settled snapshots track reused results, deferred args and in-place image changes", (t) => {
 	const { tui, chatContainer } = createFakeTui();
 	const grouping = install(tui);
@@ -333,6 +360,8 @@ test("live and settled snapshots track reused results, deferred args and in-plac
 	shell.updateResult(result, false);
 	assert.match(view(), /▸ Ran 1 command/);
 	result.isError = true;
+	assert.match(view(), /▸ Ran 1 command · 1 failed/);
+	result.content[0].text = "image";
 	assert.match(view(), /▸ Ran 1 command · 1 failed/);
 	Object.assign(result.content[0], { type: "image", data: "AA==", mimeType: "image/png" });
 	assert.doesNotMatch(view(), /▸ Ran/);
@@ -550,6 +579,31 @@ test("idle resumed orphaned pending tool stays passthrough without pulsing, and 
 	assert.ok(afterNextStart.slice(nextTaskIndex).some((line) => line.includes("● Working · 1 call")));
 
 	grouping.cleanup();
+});
+
+test("ending a run releases an unexecuted preview, folds finished tools and stops the pulse", async (t) => {
+	const { tui, chatContainer, getRenderRequests } = createFakeTui();
+	let working = true;
+	const grouping = install(tui, { isAgentWorking: () => working });
+	t.after(grouping.cleanup);
+	grouping.beginRun();
+	grouping.noteRunToolCall("");
+	chatContainer.addChild(makeTool(tui, "read", "", { path: "preview.ts" }));
+	grouping.noteRunToolCall("final");
+	chatContainer.addChild(makeTool(tui, "read", "final", { path: "final.ts" }, {
+		executionStarted: true, finalResult: output("done"),
+	}));
+	assert.match(render(chatContainer).join("\n"), /Working · 2 calls/);
+
+	working = false;
+	grouping.endRun();
+	grouping.refresh();
+	const settled = render(chatContainer);
+	assertOrder(settled, "Read(preview.ts)", "▸ Read 1 file");
+	assert.doesNotMatch(settled.join("\n"), /Working|Read\(final\.ts\)/);
+	const requests = getRenderRequests();
+	await delay(1100);
+	assert.equal(getRenderRequests(), requests);
 });
 
 test("splitting and merging via Ctrl+T recomputes exact group durations and preserves expanded trailing groups", () => {

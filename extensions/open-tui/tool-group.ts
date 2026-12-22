@@ -11,6 +11,7 @@ import {
 import { sanitizeStatus } from "./utils.ts";
 
 const PATCH_KEY = Symbol.for("pi-open-tui.tool-group");
+const IMAGE_BLOCK = Symbol("image");
 type Fields = Record<string, unknown>;
 type Chat = Pick<Container, "children" | "render" | "handleMouse" | "invalidate"> & { [PATCH_KEY]?: boolean };
 type Tool = Fields & { toolName: string; toolCallId: string; updateDisplay(): void };
@@ -97,6 +98,11 @@ function toolReader(node: Tool) {
 	};
 }
 
+function blockKey(block: ToolResult["content"][number]) {
+	if (block?.type === "image") return IMAGE_BLOCK;
+	if (block?.type === "text") return block.text;
+}
+
 function captureTool(node: Tool, inCurrentRun?: boolean, old?: ToolItemSnapshot) {
 	const { toolName, toolCallId, toolDefinition, args, argsComplete } = node;
 	const result = Array.isArray(fields(node.result)?.content) ? node.result as ToolResult : undefined;
@@ -129,7 +135,7 @@ function captureTool(node: Tool, inCurrentRun?: boolean, old?: ToolItemSnapshot)
 	// Live cards read their tools on every pulse. A new chunk alone cannot change the partition.
 	const reuse = old?.isPartial && isPartial && old.expanded === expanded && old.managed === item.managed
 		&& old.executionStarted === executionStarted && old.inCurrentRun === inCurrentRun && old.hasImages === item.hasImages;
-	const blocks = result?.content.map((block) => block?.type === "text" ? block.text : block?.type) ?? [];
+	const blocks = result?.content.map(blockKey) ?? [];
 	// Pi may reuse a result, its content array, or individual text blocks across updates.
 	function current(run?: boolean) {
 		if (result !== node.result || args !== node.args || argsComplete !== node.argsComplete || toolDefinition !== node.toolDefinition
@@ -145,8 +151,7 @@ function captureTool(node: Tool, inCurrentRun?: boolean, old?: ToolItemSnapshot)
 		if (toolName === "codemode" && calls !== fields(details)?.calls) return false;
 		if (Array.isArray(calls) && (statuses?.length !== calls.length || statuses.some((status, i) => status !== calls[i]?.status))) return false;
 		for (let i = 0; i < blocks.length; i++) {
-			const block = result.content[i];
-			if ((block?.type === "text" ? block.text : block?.type) !== blocks[i]) return false;
+			if (blockKey(result.content[i]) !== blocks[i]) return false;
 		}
 		return true;
 	}
@@ -270,12 +275,16 @@ export function renderLiveGroupLines(
 	const pad = " ".repeat(padWidth + 2);
 	const budget = Math.max(0, width);
 	const rows = ["", formatGroupHeaderLine(segment, theme, icons, segment.state === "expanded", width, padWidth, elapsed, pulseBright)];
-	const { visible, hiddenEarlier, hiddenRunning } = selectLiveWindow(segment.tools);
+	const { visible, hiddenEarlier, hiddenRunning, hiddenQueued } = selectLiveWindow(segment.tools);
 	const branch = ascii ? "|-  " : "├  ";
 	const last = ascii ? "`-  " : "└  ";
 	const append = (line: string) => rows.push(truncateToWidth(line, budget, "…"));
-	if (hiddenEarlier || hiddenRunning) {
-		const parts = [hiddenEarlier && plural(hiddenEarlier, "earlier call"), hiddenRunning && `${hiddenRunning} more running`];
+	if (hiddenEarlier || hiddenRunning || hiddenQueued) {
+		const parts = [
+			hiddenEarlier && plural(hiddenEarlier, "earlier call"),
+			hiddenRunning && `${hiddenRunning} more running`,
+			hiddenQueued && `${hiddenQueued} more queued`,
+		];
 		append(pad + theme.fg("dim", branch + (ascii ? "... " : "… ") + parts.filter(Boolean).join(" · ")));
 	}
 
@@ -284,7 +293,7 @@ export function renderLiveGroupLines(
 	let left = LIVE_TAIL_LINES;
 	for (let round = 0; round < LIVE_TAIL_LINES && left; round++) {
 		for (let i = visible.length - 1; i >= 0 && left; i--) {
-			if (isRunning(visible[i]) && visible[i].liveTail.length > round) {
+			if (visible[i].executionStarted && isRunning(visible[i]) && visible[i].liveTail.length > round) {
 				slots[i]++;
 				left--;
 			}
@@ -582,8 +591,15 @@ export function installToolGrouping(options: GroupingOptions) {
 			currentRun = new Set();
 			epoch++;
 		},
+		endRun() {
+			if (!currentRun?.size) return;
+			currentRun.clear();
+			epoch++;
+		},
 		noteRunToolCall(id: string) {
-			(currentRun ??= new Set()).add(id);
+			currentRun ??= new Set();
+			if (currentRun.has(id)) return;
+			currentRun.add(id);
 			epoch++;
 		},
 		cleanup() {

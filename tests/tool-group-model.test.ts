@@ -263,13 +263,27 @@ test("global tool expansion passes every original component through in order", (
 
 test("live window fills three rows with recent completions while keeping running calls in order", () => {
 	const done = [tool(), tool(), tool(), tool()];
-	assert.deepEqual(selectLiveWindow(done), { visible: done.slice(1), hiddenEarlier: 1, hiddenRunning: 0 });
+	assert.deepEqual(selectLiveWindow(done), { visible: done.slice(1), hiddenEarlier: 1, hiddenRunning: 0, hiddenQueued: 0 });
 	const pending = tool("bash", { hasResult: false });
 	const partial = tool("bash", { isPartial: true });
 	assert.deepEqual(selectLiveWindow([pending, ...done, partial]), {
-		visible: [pending, done[3], partial], hiddenEarlier: 3, hiddenRunning: 0,
+		visible: [pending, done[3], partial], hiddenEarlier: 3, hiddenRunning: 0, hiddenQueued: 0,
 	});
 	assert.deepEqual(selectLiveWindow([pending, done[0]]).visible, [pending, done[0]]);
+});
+
+test("running calls take priority over the front of the queue, then recent completions", () => {
+	const active = tool("bash", { isPartial: true });
+	const queue = Array.from({ length: 5 }, () => tool("bash", { executionStarted: false, isPartial: true, hasResult: false }));
+	const done = [tool(), tool()];
+	assert.deepEqual(selectLiveWindow([...done, active, ...queue]), {
+		visible: [active, queue[0], queue[1]], hiddenEarlier: 2, hiddenRunning: 0, hiddenQueued: 3,
+	});
+	assert.deepEqual(selectLiveWindow([...done, active, queue[0]]).visible, [done[1], active, queue[0]]);
+	const running = Array.from({ length: 6 }, () => tool("bash", { isPartial: true }));
+	assert.deepEqual(selectLiveWindow([...queue, ...running]), {
+		visible: running.slice(1), hiddenEarlier: 0, hiddenRunning: 1, hiddenQueued: 5,
+	});
 });
 
 test("concurrent calls grow the window to five, counting excess runners separately", () => {
@@ -277,11 +291,11 @@ test("concurrent calls grow the window to five, counting excess runners separate
 	for (const count of [3, 4, 5]) {
 		const calls = running.slice(0, count);
 		assert.deepEqual(selectLiveWindow([tool(), ...calls, tool()]), {
-			visible: calls, hiddenEarlier: 2, hiddenRunning: 0,
+			visible: calls, hiddenEarlier: 2, hiddenRunning: 0, hiddenQueued: 0,
 		});
 	}
 	assert.deepEqual(selectLiveWindow([...running, tool()]), {
-		visible: running.slice(2), hiddenEarlier: 1, hiddenRunning: 2,
+		visible: running.slice(2), hiddenEarlier: 1, hiddenRunning: 2, hiddenQueued: 0,
 	});
 });
 

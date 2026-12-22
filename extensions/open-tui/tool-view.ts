@@ -75,7 +75,7 @@ function cleanLine(line: string): string {
 	let end = line.length;
 	while (end && line[end - 1] === "\r") end--;
 	const start = end ? line.lastIndexOf("\r", end - 1) + 1 : 0;
-	return line.slice(start, end).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFF9-\uFFFB]/g, "");
+	return line.slice(start, end).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\uFFF9-\uFFFB]/g, "");
 }
 
 export function textOutput(result: ToolResult): string {
