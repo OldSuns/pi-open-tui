@@ -255,6 +255,26 @@ test("merging an expanded trailing group after hiding thinking preserves its exp
 	assert.deepEqual(run.tools, [a, b]);
 });
 
+test("a trailing anchor keeps the first native detail below the group header after a boundary", () => {
+	const a = tool("read", { expanded: true });
+	const thought = assistant({ hasHiddenThinking: true });
+	const b = tool("bash");
+	const expanded = { ...idle, expandedGroups: new WeakSet([b.ref]) };
+	for (const boundary of [assistant({ hasVisibleText: true }), tool("read", { hasImages: true })]) {
+		const segments = partitionTranscript([boundary, a, thought, b], expanded);
+		assert.equal(segments.length, 2);
+		assert.deepEqual(segments[0], { kind: "passthrough", ref: boundary.ref });
+		const run = group(segments[1]);
+		assert.equal(run.key, a.ref);
+		assert.equal(run.state, "expanded");
+		assert.deepEqual(run.members, [a.ref, thought.ref, b.ref]);
+	}
+
+	const released = partitionTranscript([a, b], idle);
+	assert.deepEqual(released[0], { kind: "passthrough", ref: a.ref });
+	assert.deepEqual(group(released[1]).tools, [b]);
+});
+
 test("global tool expansion passes every original component through in order", () => {
 	const items = [assistant({ hasHiddenThinking: true }), tool(), tool("bash", { isPartial: true })];
 	assert.deepEqual(partitionTranscript(items, { ...working, toolsExpanded: true }),

@@ -511,10 +511,51 @@ export function formatGroupHeaderLine(
 	return truncateToWidth(candidates[candidates.length - 1]!, budget, "…");
 }
 
-/**
- * Render the live rolling tree window (default 3 recent calls, expanding up to 5 when
- * concurrent calls are running, plus live shell tail lines).
- */
+function formatWorkingHeader(
+	segment: ToolGroupSegment,
+	theme: Theme,
+	icons: IconGlyphs,
+	width: number,
+	padWidth: number,
+	pulseBright: boolean,
+	elapsed?: string,
+): string {
+	const ascii = icons.toolResult === "`-";
+	const pad = " ".repeat(padWidth);
+	const budget = Math.max(0, width);
+	const marker = segment.state === "expanded"
+		? theme.fg("muted", ascii ? "v" : "▾")
+		: theme.fg(pulseBright ? "accent" : "dim", icons.toolCall);
+	const counts = summarizeGroupCounts(segment.tools);
+	const headerStatus: string[] = [];
+	const compactHeaderStatus: string[] = [];
+	if (counts.failed > 0) {
+		headerStatus.push(theme.fg("error", `${counts.failed} failed`));
+		compactHeaderStatus.push(theme.fg("error", `${ascii ? "x" : "✗"}${counts.failed}`));
+	}
+	if (counts.warnings > 0) {
+		headerStatus.push(theme.fg("warning", plural(counts.warnings, "warning")));
+		compactHeaderStatus.push(theme.fg("warning", `!${counts.warnings}`));
+	}
+	const headerSep = theme.fg("dim", " · ");
+	const headerPrefix = pad + marker + " " + theme.fg("toolTitle", theme.bold("Working"));
+	const callCount = theme.fg("dim", ` · ${plural(segment.tools.length, "call")}`);
+	const fullStatus = headerStatus.length > 0 ? headerSep + headerStatus.join(headerSep) : "";
+	const shortStatus = compactHeaderStatus.length > 0 ? headerSep + compactHeaderStatus.join(" ") : "";
+	const headerCandidates = [
+		headerPrefix + callCount + fullStatus + (elapsed ? theme.fg("dim", ` · ${elapsed}`) : ""),
+		headerPrefix + callCount + fullStatus,
+		...(shortStatus ? [
+			headerPrefix + callCount + shortStatus,
+			headerPrefix + shortStatus,
+			pad + marker + " " + compactHeaderStatus.join(" "),
+		] : []),
+	];
+	return headerCandidates.find((candidate) => visibleWidth(candidate) <= budget)
+		?? truncateToWidth(headerCandidates[headerCandidates.length - 1]!, budget, "…");
+}
+
+/** Prioritize running calls and fill the remaining window with recent completions. */
 export function renderLiveGroupLines(
 	segment: ToolGroupSegment,
 	theme: Theme,
@@ -528,37 +569,7 @@ export function renderLiveGroupLines(
 	const ascii = icons.toolResult === "`-";
 	const pad = " ".repeat(padWidth);
 	const budget = Math.max(0, width);
-	const dotColor: ThemeColor = pulseBright ? "accent" : "dim";
-	const counts = summarizeGroupCounts(segment.tools);
-	const headerStatus: string[] = [];
-	const compactHeaderStatus: string[] = [];
-	if (counts.failed > 0) {
-		headerStatus.push(theme.fg("error", `${counts.failed} failed`));
-		compactHeaderStatus.push(theme.fg("error", `${ascii ? "x" : "✗"}${counts.failed}`));
-	}
-	if (counts.warnings > 0) {
-		headerStatus.push(theme.fg("warning", plural(counts.warnings, "warning")));
-		compactHeaderStatus.push(theme.fg("warning", `!${counts.warnings}`));
-	}
-	const headerSep = theme.fg("dim", " · ");
-	const headerPrefix = pad
-		+ theme.fg(dotColor, icons.toolCall) + " "
-		+ theme.fg("toolTitle", theme.bold("Working"));
-	const callCount = theme.fg("dim", ` · ${plural(segment.tools.length, "call")}`);
-	const fullStatus = headerStatus.length > 0 ? headerSep + headerStatus.join(headerSep) : "";
-	const shortStatus = compactHeaderStatus.length > 0 ? headerSep + compactHeaderStatus.join(" ") : "";
-	const headerCandidates = [
-		headerPrefix + callCount + fullStatus + (elapsed ? theme.fg("dim", ` · ${elapsed}`) : ""),
-		headerPrefix + callCount + fullStatus,
-		...(shortStatus ? [
-			headerPrefix + callCount + shortStatus,
-			headerPrefix + shortStatus,
-			pad + theme.fg(dotColor, icons.toolCall) + " " + compactHeaderStatus.join(" "),
-		] : []),
-	];
-	const header = headerCandidates.find((candidate) => visibleWidth(candidate) <= budget)
-		?? truncateToWidth(headerCandidates[headerCandidates.length - 1]!, budget, "…");
-
+	const header = formatWorkingHeader(segment, theme, icons, width, padWidth, pulseBright, elapsed);
 	const selection = selectLiveWindow(segment.tools);
 	const rows: string[] = ["", header];
 	const midBranch = ascii ? "|-  " : "├  ";
@@ -688,6 +699,9 @@ class GroupCardComponent implements Component {
 		const icons = this.getGlyphs();
 		if (this.segment.state === "live") {
 			return renderLiveGroupLines(this.segment, theme, icons, width, this.padWidth, this.pulseBright, this.elapsed);
+		}
+		if (!this.segment.settled) {
+			return ["", formatWorkingHeader(this.segment, theme, icons, width, this.padWidth, this.pulseBright, this.elapsed)];
 		}
 		const summary = buildGroupSummary(this.segment.tools);
 		const expanded = this.segment.state === "expanded";
@@ -895,7 +909,7 @@ export function installToolGrouping(options: {
 				nextChildren.push(segment.ref as Component);
 				continue;
 			}
-			if (segment.state === "live") hasLive = true;
+			if (!segment.settled) hasLive = true;
 			const widget = getWidget(segment.key);
 			widget.latestTools = segment.tools;
 			widget.latestMembers = segment.members;

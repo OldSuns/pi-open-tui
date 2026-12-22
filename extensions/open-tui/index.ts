@@ -318,18 +318,21 @@ export default function (pi: ExtensionAPI) {
 		}
 	});
 
+	const noteRunToolCalls = (content: unknown): void => {
+		if (!toolGrouping || !Array.isArray(content)) return;
+		for (const part of content) {
+			if (part?.type === "toolCall" && typeof part.id === "string") {
+				toolGrouping.noteRunToolCall(part.id);
+			}
+		}
+	};
+
 	pi.on("message_update", (event, ctx) => {
 		turnTelemetry.handle(event);
 		if (!sessionLifecycle.isCurrent() || ctx.isIdle()) return;
 		const message = event.message;
 		if (!message || message.role !== "assistant") return;
-		if (Array.isArray(message.content)) {
-			for (const part of message.content) {
-				if (part?.type === "toolCall" && typeof part.id === "string") {
-					toolGrouping?.noteRunToolCall(part.id);
-				}
-			}
-		}
+		noteRunToolCalls(message.content);
 		if (!isPeekEnabled()) return;
 		if (peek.phase === "done") return;
 		const parts = collectPeekParts(message.content);
@@ -384,10 +387,13 @@ export default function (pi: ExtensionAPI) {
 	pi.on("message_end", (event, ctx) => {
 		turnTelemetry.handle(event);
 		if (!sessionLifecycle.isCurrent()) return;
-		if (event.message?.role === "assistant" && peek.phase === "thinking") {
-			// Sub-message finished (answer text or a tool call): freeze the peek line.
-			peek.phase = "done";
-			setPeekLabel(ctx);
+		if (event.message?.role === "assistant") {
+			if (!ctx.isIdle()) noteRunToolCalls(event.message.content);
+			if (peek.phase === "thinking") {
+				// Sub-message finished (answer text or a tool call): freeze the peek line.
+				peek.phase = "done";
+				setPeekLabel(ctx);
+			}
 		}
 		invalidateUsageCache();
 		refreshInteractiveState(ctx);

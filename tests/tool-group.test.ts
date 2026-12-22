@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { initTheme, UserMessageComponent, type Theme, type ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { Container, ScrollView, Text, TuiAltScreen, VStack, visibleWidth, type Terminal, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { AssistantMessageComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/assistant-message.js";
@@ -864,6 +865,44 @@ test("expanding thinking inside an expanded group keeps header above thinking on
 	grouping.cleanup();
 });
 
+test("an expanded write keeps its working header and timer until settlement", async (t) => {
+	const { tui, chatContainer, getRenderRequests } = createFakeTui();
+	let working = true;
+	let glyphs = unicodeGlyphs;
+	const grouping = installToolGrouping({
+		getTui: () => tui,
+		getTheme: () => plainTheme,
+		getGlyphs: () => glyphs(),
+		isEnabled: () => true,
+		isAgentWorking: () => working,
+		getToolsExpanded: () => false,
+	});
+	t.after(() => grouping.cleanup());
+	const write = makeTool(tui, "write", "w1", { path: "/repo/a.ts", content: "ok" }, { executionStarted: true });
+	chatContainer.addChild(write);
+	const live = chatContainer.render(80).map(stripAnsi);
+	const header = live.findIndex((line) => line.includes("● Working"));
+	assert.ok(header >= 0);
+	assert.equal(chatContainer.handleMouse(clickAt(4, header, 80, live.length))?.handled, true);
+	const expanded = chatContainer.render(80).map(stripAnsi);
+	assert.match(expanded[header]!, /▾ Working · 1 call · /);
+	assert.doesNotMatch(expanded.join("\n"), /Wrote 1 file/);
+
+	const before = getRenderRequests();
+	const deadline = Date.now() + 2500;
+	while (getRenderRequests() <= before && Date.now() < deadline) await delay(50);
+	assert.ok(getRenderRequests() > before, "the expanded group should still request timer redraws");
+	glyphs = asciiGlyphs;
+	const tick = chatContainer.render(80).map(stripAnsi);
+	assert.match(tick[header]!, /v Working · 1 call · \d+\.\ds/);
+
+	write.updateResult({ content: [{ type: "text", text: "ok" }], isError: false });
+	glyphs = unicodeGlyphs;
+	assert.match(chatContainer.render(80).map(stripAnsi)[header]!, /▾ Working · 1 call/);
+	working = false;
+	assert.match(chatContainer.render(80).map(stripAnsi)[header]!, /▾ Wrote 1 file/);
+});
+
 test("in-group errors surface in live header after scrolling out, trim long args, and survive narrow headers", () => {
 	const { tui, chatContainer } = createFakeTui(false);
 	let working = true;
@@ -944,6 +983,40 @@ test("in-group errors surface in live header after scrolling out, trim long args
 	assert.match(warningAscii, /! Codemode.*Done · 1 call · 1 cancelled/);
 
 	grouping.cleanup();
+});
+
+test("opening the first tool after merging into a trailing anchor keeps the header above it", (t) => {
+	const { tui, chatContainer } = createFakeTui();
+	const grouping = installToolGrouping({
+		getTui: () => tui,
+		getTheme: () => plainTheme,
+		getGlyphs: unicodeGlyphs,
+		isEnabled: () => true,
+		isAgentWorking: () => false,
+		getToolsExpanded: () => false,
+	});
+	t.after(() => grouping.cleanup());
+	const result = { content: [{ type: "text" as const, text: "ok" }] };
+	chatContainer.addChild(makeAssistant([
+		{ type: "text", text: "Checking files." },
+		{ type: "toolCall", id: "a", name: "read", arguments: { path: "a.ts" } },
+	]));
+	chatContainer.addChild(makeTool(tui, "read", "a", { path: "a.ts" }, { finalResult: result }));
+	const between = makeAssistant([{ type: "thinking", thinking: "Next step" }], { hideThinking: false });
+	chatContainer.addChild(between);
+	chatContainer.addChild(makeTool(tui, "bash", "b", { command: "ls" }, { finalResult: result }));
+
+	const clickRow = (label: string) => {
+		const lines = chatContainer.render(100).map(stripAnsi);
+		const row = lines.findIndex((line) => line.includes(label));
+		assert.ok(row >= 0, label);
+		assert.equal(chatContainer.handleMouse(clickAt(4, row, 100, lines.length))?.handled, true);
+	};
+	clickRow("▸ Ran 1 command");
+	between.setHideThinkingBlock(true);
+	clickRow("Read(a.ts)");
+	const merged = chatContainer.render(100).map(stripAnsi).join("\n");
+	assert.match(merged, /Checking files\.[\s\S]*▾ Worked · 1 read · 1 shell[\s\S]*NATIVE:read[\s\S]*Bash\(ls\)/);
 });
 
 test("expanded group splits, merged trailing anchor clicks, Ctrl+O round-trip, and failed edit/codemode stay accurate", () => {

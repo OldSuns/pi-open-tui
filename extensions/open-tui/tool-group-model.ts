@@ -150,31 +150,34 @@ export function partitionTranscript(
 
 	const segments: TranscriptSegment[] = [];
 	let index = 0;
+	let candidateEnd = 0;
+	let runExpanded = false;
 	while (index < items.length) {
 		const current = items[index];
 		const startsWithAssistant = isAbsorbableAssistant(current, options.expandedMembers);
-		const startsWithTool = isEligibleTool(current, index, activeTailStart, options.isAgentWorking)
-			&& (!current.expanded || options.expandedGroups.has(current.ref));
+		const startsWithTool = isEligibleTool(current, index, activeTailStart, options.isAgentWorking);
 		if (!startsWithAssistant && !startsWithTool) {
 			segments.push({ kind: "passthrough", ref: items[index++].ref });
 			continue;
 		}
 
-		// Look ahead across the maximal contiguous candidate span to see if any member tool anchors
-		// an expanded group. This keeps an earlier individually-expanded tool from splitting an
-		// expanded run and ensures globally visible thinking is never absorbed into a folded/live run.
-		let runExpanded = false;
-		for (let probe = index; probe < items.length; probe++) {
-			const item = items[probe];
-			if (isAbsorbableAssistant(item, options.expandedMembers)) continue;
-			if (!isEligibleTool(item, probe, activeTailStart, options.isAgentWorking)) break;
-			if (options.expandedGroups.has(item.ref)) {
-				runExpanded = true;
-				break;
+		// A later anchor can keep even the first tool inside the expanded group. Scan each
+		// candidate span once, even if individually expanded tools split it into many segments.
+		if (index >= candidateEnd) {
+			candidateEnd = index;
+			runExpanded = false;
+			while (candidateEnd < items.length) {
+				const item = items[candidateEnd];
+				if (isEligibleTool(item, candidateEnd, activeTailStart, options.isAgentWorking)) {
+					runExpanded ||= options.expandedGroups.has(item.ref);
+				} else if (!isAbsorbableAssistant(item, options.expandedMembers)) {
+					break;
+				}
+				candidateEnd++;
 			}
 		}
 
-		if (!runExpanded && isToolOnlyAssistant(current) && hasGlobalVisibleThinking(current)) {
+		if (!runExpanded && (current.kind === "tool" ? current.expanded : hasGlobalVisibleThinking(current))) {
 			segments.push({ kind: "passthrough", ref: items[index++].ref });
 			continue;
 		}
@@ -183,15 +186,14 @@ export function partitionTranscript(
 		let end = start;
 		let key: object | undefined;
 		const tools: ToolItemSnapshot[] = [];
-		while (index < items.length) {
+		while (index < candidateEnd) {
 			const item = items[index];
-			if (isAbsorbableAssistant(item, options.expandedMembers)) {
+			if (item.kind === "assistant") {
 				if (!runExpanded && hasGlobalVisibleThinking(item)) break;
 				index++;
 				continue;
 			}
-			if (!isEligibleTool(item, index, activeTailStart, options.isAgentWorking)) break;
-			if (!runExpanded && item.expanded) break;
+			if (item.kind !== "tool" || (!runExpanded && item.expanded)) break;
 			key ??= item.ref;
 			tools.push(item);
 			index++;
@@ -214,10 +216,6 @@ export function partitionTranscript(
 		}
 		// An assistant belongs to the following tool. Leave trailing or isolated assistants intact.
 		for (let i = end; i < index; i++) segments.push({ kind: "passthrough", ref: items[i].ref });
-		// Ensure progress if we stopped immediately on an individually expanded non-anchor tool.
-		if (index === start) {
-			segments.push({ kind: "passthrough", ref: items[index++].ref });
-		}
 	}
 	return segments;
 }
