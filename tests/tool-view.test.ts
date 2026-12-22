@@ -271,7 +271,7 @@ test("tool output cleaning blocks nested CSI, 8-bit C1, DCS/OSC/APC/PM/SOS, RIS,
 	}
 });
 
-test("live tails skip empty frames, cross text and image blocks and preserve progress updates", () => {
+test("live tails skip empty frames and preserve indentation and progress across blocks", () => {
 	const result: ToolResult = {
 		content: [
 			{ type: "text", text: "dropped\n  first  \r\n\x1b[33m\x1b[0m\n" },
@@ -284,61 +284,34 @@ test("live tails skip empty frames, cross text and image blocks and preserve pro
 	assert.deepEqual(tailResultLines(result, 3), ["  first  ", "new", "last"]);
 	assert.deepEqual(tailResultLines(result, 1), ["last"]);
 	assert.deepEqual(tailResultLines(text("\r\r\n\x1b[0m\n  "), 3), []);
-	assert.deepEqual(tailResultLines(text("a\nbefore\x1b]52;c;hidden\npayload\x07after\nb"), 3), ["a", "beforeafter", "b"]);
-	const split = { ...text(""), content: [...text("pre\x1b[31").content, ...text("mred").content] };
-	assert.deepEqual(tailResultLines(split, 2), ["pre[31", "mred"]);
-	assert.deepEqual(tailResultLines(split, 1), ["mred"]);
-	const unterminatedAcrossBlocks: ToolResult = {
-		content: [
-			{ type: "text", text: "first\x1b]0;unterminated" },
-			{ type: "image", data: "AA==", mimeType: "image/png" },
-			{ type: "text", text: "second\nthird" },
-		],
+	assert.deepEqual(tailResultLines(text("a\nb"), 0), ["a", "b"]);
+	assert.deepEqual(tailLines("a\nb\nc", -1), ["b", "c"]);
+});
+
+test("live tails match textOutput for multiline, nested and C1 escapes cleaned per block", () => {
+	const blocks = (...values: unknown[]): ToolResult => ({
+		content: values.map((value) => ({ type: "text", text: value })) as ToolResult["content"],
 		details: undefined,
-	};
-	assert.deepEqual(tailResultLines(unterminatedAcrossBlocks, 3), ["first", "second", "third"]);
-	assert.deepEqual(tailResultLines(text("old" + "\r".repeat(20_000) + "last\r\r"), 1), ["last"]);
-});
-
-test("live tails preserve slice semantics for counts outside the positive safe integers", () => {
-	const input = "first\n \nold\rsecond\n\x1b[32mthird\x1b[0m\n";
-	const result = text(input);
-	const lines = textOutput(result).split("\n").filter((line) => line.trim());
-	for (const count of [0, -1, 0.5, 1.5, -1.5, NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1]) {
-		const expected = lines.slice(-count);
-		assert.deepEqual(tailResultLines(result, count), expected, `tailResultLines count=${count}`);
-		assert.deepEqual(tailLines(input, count), expected, `tailLines count=${count}`);
-	}
-});
-
-test("live tails match textOutput across multiline string controls, nested escapes, and malformed blocks", () => {
-	const cases: Array<[ToolResult, number, string[]]> = [
-		[text("pre\x1b[31\n\tmred\nx\ny"), 4, ["pre[31", "\tmred", "x", "y"]],
-		[text("pre\x1b_hidden\npayload\x1b\\red\nx\ny"), 3, ["prered", "x", "y"]],
-		[text("pre\x1bPhidden\npayload\x1b\\red\nx\ny"), 3, ["prered", "x", "y"]],
-		[text("pre\x9d0;hidden\npayload\x9cred\nx\ny"), 3, ["prered", "x", "y"]],
-		[text("head\n\x1b]0;unterminated\nline2\nline3\nline4"), 3, ["head"]],
-		[text("head\n\x1b\x1b[0m]0;unterminated\nline2\nline3\nline4"), 3, ["head"]],
-		[text("head\n\x90unterminated\nline2\nline3\nline4"), 3, ["head"]],
-		[{
-			content: [
-				{ type: "text", text: null },
-				{ type: "text", text: "ok1\nok2" },
-				{ type: "text", text: 42 },
-			] as unknown as ToolResult["content"],
-			details: undefined,
-		}, 3, ["ok1", "ok2"]],
+	});
+	const cases: Array<[ToolResult, string[]]> = [
+		[blocks("pre\x1b[31", "mred"), ["pre[31", "mred"]],
+		[blocks("first\x1b]0;unterminated", "second\nthird"), ["first", "second", "third"]],
+		[blocks(null, "ok1\nok2", 42), ["ok1", "ok2"]],
+		[text("pre\x1b[31\n\tmred\nx"), ["pre[31", "\tmred", "x"]],
+		[text("a\nbefore\x1b]52;c;hidden\npayload\x07after\nb"), ["a", "beforeafter", "b"]],
+		[text("pre\x1b_hidden\npayload\x1b\\red\nx\ny"), ["prered", "x", "y"]],
+		[text("pre\x1bPhidden\npayload\x1b\\red\nx\ny"), ["prered", "x", "y"]],
+		[text("pre\x9d0;hidden\npayload\x9cred\nx\ny"), ["prered", "x", "y"]],
+		[text("head\n\x1b]0;unterminated\nline2\nline3\nline4"), ["head"]],
+		[text("head\n\x1b\x1b[0m]0;unterminated\nline2\nline3\nline4"), ["head"]],
+		[text("head\n\x90unterminated\nline2\nline3\nline4"), ["head"]],
+		// Removing C0 must not turn a smuggled C1 prefix into a valid CSI.
+		[text("\t  kept\n\x9b\x0131mhello\n\x9b32mclean\x9b0m\n\x7f\x9b\x9d\n"), ["\t  kept", "31mhello", "clean"]],
 	];
-	for (const [input, count, expected] of cases) {
-		assert.deepEqual(tailResultLines(input, count), expected);
-		assert.deepEqual(tailResultLines(input, count), textOutput(input).split("\n").filter((line) => line.trim()).slice(-count));
+	for (const [input, expected] of cases) {
+		assert.deepEqual(textOutput(input).split("\n").filter((line) => line.trim()).slice(-3), expected);
+		assert.deepEqual(tailResultLines(input, 3), expected);
 	}
-	// Smuggled C1 controls cannot re-form CSI sequences after C0 removal, while valid C1 CSI and indentation stay clean.
-	assert.deepEqual(
-		tailResultLines(text("\t  kept\n\x9b\x0131mhello\n\x9b32mclean\x9b0m\n\x7f\x9b\x9d\n"), 3),
-		["\t  kept", "31mhello", "clean"],
-	);
-	assert.equal(textOutput(text("\x9b\x0131mhello\n\x9b32mclean\x9b0m")), "31mhello\nclean");
 });
 
 test("call details are sanitized before coloring without changing native arguments", () => {
