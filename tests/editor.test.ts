@@ -24,7 +24,7 @@ import type { CursorStyle } from "../extensions/open-tui/config.ts";
 import type { EditorCopySupport } from "../extensions/open-tui/copy-buttons.ts";
 import { installRealCopyButtons } from "./fixtures/copy-test-helpers.ts";
 import { stripAnsi } from "../extensions/open-tui/utils.ts";
-import { mouseEvent } from "./fixtures/test-helpers.ts";
+import { mouseEvent, preserveEnvironment } from "./fixtures/test-helpers.ts";
 
 const tui = {
 	terminal: { columns: 80, rows: 24 },
@@ -985,6 +985,38 @@ test("keeps the static seven-row logo shape, spacing, and per-cell theme colorin
 		header.invalidate();
 		assert.deepEqual(header.render(40).slice(1, 8), expected);
 	}
+});
+
+test("sanitizes header cwd, model, and command names in raw rendered output", (t) => {
+	preserveEnvironment(t, ["HOME", "USERPROFILE"]);
+	delete process.env.HOME;
+	delete process.env.USERPROFILE;
+	const header = new OpenTuiHeader(
+		{
+			getCommands: () => [],
+			getThinkingLevel: () => "high",
+		} as unknown as ExtensionAPI,
+		{
+			cwd: "/tmp/my  proj/\x1b]52;c;Y2xpcA==\x07\x9b2A",
+			model: { provider: "openai\x9b2A", id: "gpt-5\x1bP+q544e\x1b\\" },
+			ui: {
+				theme: {
+					fg: (_color: string, text: string) => text,
+					bold: (text: string) => text,
+				},
+			},
+		} as unknown as ExtensionContext,
+		tui,
+	);
+	// Exercise the renderer with all three tips regardless of the random command selection.
+	header["tipCommands"].splice(1, 3, "/deploy\x1b]0;CMD\x07\x9b2A", "/lint\x1bc\x7f", "/check\x9d0;X\x9c");
+	const lines = header.render(90);
+	for (const line of lines) assert.doesNotMatch(line, /[\x00-\x1f\x7f-\x9f\uFFF9-\uFFFB]|CMD/);
+	const raw = lines.join("\n");
+	for (const command of ["/deploy", "/lint", "/check"]) assert.ok(raw.includes(command), raw);
+	assert.ok(raw.includes("openai/gpt-5"), `model missing from header:\n${raw}`);
+	assert.ok(raw.includes("/tmp/my  proj/"), `cwd spaces or text missing from header:\n${raw}`);
+	assert.ok(!raw.includes("Y2xpcA=="), `OSC payload leaked in header:\n${raw}`);
 });
 
 // Stream-write contract and repaint cleanup.

@@ -184,6 +184,91 @@ test("output cleaning preserves text between CSI sequences and the latest CR fra
 	assert.equal(textOutput(text(output)), "first red\nlatest");
 	assert.deepEqual(tailLines(output, 3), ["first red", "latest"]);
 	assert.equal(summarizeError("read", text(output)), "first red");
+	assert.equal(textOutput(text("old\rnew\r\r")), "new");
+});
+
+test("output and notice cleaning handle long CR and LF runs without quadratic backtracking", () => {
+	const lines = "\n".repeat(100_000);
+	const frames = "\r".repeat(100_000);
+	// A non-matching suffix makes an unanchored run followed by $ retry at each position.
+	const start = performance.now();
+	assert.equal(stripNotice("bash", lines + "latest" + lines), lines + "latest");
+	assert.equal(textOutput(text(frames + "latest" + frames)), "latest");
+	assert.ok(performance.now() - start < 2_000, "cleaning two 200K strings took over two seconds");
+});
+
+test("tool output cleaning blocks nested CSI, 8-bit C1, DCS/OSC/APC/PM/SOS, RIS, and DEL across helpers and generic cards", () => {
+	const hasRawEscapeOrC1 = (value: string) => /[\x1b\x7f-\x9f]/.test(value);
+	const payloads = [
+		"\x1b\x1b[0m[2Aok",
+		"\x9b\x9b0m2Aok",
+		"\x9d0;MARKER\x9cok",
+		"\x90+q544e\x9cok",
+		"\x98sos\x9cok",
+		"\x9epm\x9cok",
+		"\x9fapc\x9cok",
+		"\x1bc\x1bP+q544e\x1b\\ok",
+		"\x7f\x80\x85\x9aok",
+	];
+	for (const payload of payloads) {
+		assert.equal(textOutput(text(payload)), "ok", `textOutput(${JSON.stringify(payload)})`);
+		assert.equal(hasRawEscapeOrC1(textOutput(text(payload))), false);
+		assert.deepEqual(tailLines(`line1\n${payload}`, 2), ["line1", "ok"]);
+		assert.equal(hasRawEscapeOrC1(tailLines(`line1\n${payload}`, 2).join("\n")), false);
+		const errorSummary = summarizeError("bash", text(`${payload} error\n\nCommand exited with code 1`));
+		assert.equal(hasRawEscapeOrC1(errorSummary), false);
+		assert.ok(errorSummary.includes("ok error"));
+	}
+
+	// Preserve printable Unicode, tabs, and newlines in textOutput.
+	assert.equal(textOutput(text("col1\t中文\nline2\x7f\x9d0;title\x9c")), "col1\t中文\nline2");
+
+	// Expanded genericCall and genericResult cards also sanitize through cleanOutput.
+	const compact = createCompactRenderers("custom_tool", undefined, glyphs, undefined, true);
+	const callRendered = compact.renderCall!(
+		{ query: "\x1b\x1b[0m[2Asearch\x9d0;MARKER\x9c\x7f" },
+		theme,
+		context({ expanded: true }),
+	).render(120).join("\n");
+	assert.equal(hasRawEscapeOrC1(callRendered), false);
+	assert.ok(callRendered.includes("search"));
+
+	const resultRendered = compact.renderResult!(
+		text("\x9b\x9b0m2Aresult\x1bc\x1bP+q544e\x1b\\\x7f"),
+		{ expanded: true, isPartial: false },
+		theme,
+		context({ expanded: true }),
+	).render(120).join("\n");
+	assert.equal(hasRawEscapeOrC1(resultRendered), false);
+	assert.ok(resultRendered.includes("result"));
+
+	// Unterminated string controls in one content block do not swallow subsequent blocks.
+	const multiBlock = textOutput({
+		content: [
+			{ type: "text", text: "first\x1b]0;unterminated" },
+			{ type: "image", data: "", mimeType: "image/png" },
+			{ type: "text", text: "second\x1bPunterminated" },
+			{ type: "text", text: "third" },
+		],
+		details: undefined,
+	});
+	assert.equal(multiBlock, "first\n\nsecond\nthird");
+
+	// Expanded genericResult sanitizes imageFallback MIME labels without breaking fallback display.
+	const savedCaps = getCapabilities();
+	setCapabilities({ ...savedCaps, images: null });
+	try {
+		const imageRendered = compact.renderResult!(
+			{ content: [{ type: "image", data: "", mimeType: "image/png\x1b]52;c;Y2xpcA==\x07\x9b2A\x7f" }], details: undefined },
+			{ expanded: true, isPartial: false },
+			theme,
+			context({ expanded: true, showImages: false }),
+		).render(120).join("\n");
+		assert.equal(hasRawEscapeOrC1(imageRendered), false);
+		assert.ok(imageRendered.includes("[Image: [image/png]]"));
+	} finally {
+		setCapabilities(savedCaps);
+	}
 });
 
 test("live tails skip empty frames, cross text and image blocks and preserve progress updates", () => {
@@ -201,33 +286,42 @@ test("live tails skip empty frames, cross text and image blocks and preserve pro
 	assert.deepEqual(tailResultLines(text("\r\r\n\x1b[0m\n  "), 3), []);
 	assert.deepEqual(tailResultLines(text("a\nbefore\x1b]52;c;hidden\npayload\x07after\nb"), 3), ["a", "beforeafter", "b"]);
 	const split = { ...text(""), content: [...text("pre\x1b[31").content, ...text("mred").content] };
-	assert.deepEqual(tailResultLines(split, 1), ["prered"]);
-	assert.deepEqual(tailResultLines(text("pre\x1b[31\n\nmred\nx\ny"), 3), ["prered", "x", "y"]);
-	const splitAcrossImage: ToolResult = {
+	assert.deepEqual(tailResultLines(split, 2), ["pre[31", "mred"]);
+	assert.deepEqual(tailResultLines(split, 1), ["mred"]);
+	const unterminatedAcrossBlocks: ToolResult = {
 		content: [
-			{ type: "text", text: "pre\x1b[31" },
+			{ type: "text", text: "first\x1b]0;unterminated" },
 			{ type: "image", data: "AA==", mimeType: "image/png" },
-			{ type: "text", text: "\nmred\nx\ny" },
+			{ type: "text", text: "second\nthird" },
 		],
 		details: undefined,
 	};
-	assert.deepEqual(tailResultLines(splitAcrossImage, 3), ["prered", "x", "y"]);
+	assert.deepEqual(tailResultLines(unterminatedAcrossBlocks, 3), ["first", "second", "third"]);
 	assert.deepEqual(tailResultLines(text("old" + "\r".repeat(20_000) + "last\r\r"), 1), ["last"]);
 });
 
-test("live tails follow Pi's CSI parser across the cut, including skipped progress frames", () => {
-	for (const input of [
-		"pre\x1b[31\n\tmred\nx\ny",
-		"pre\x1b[31\nabc\nmred\nx\ny",
-		"pre\x1b[31\n\x1b[32m\nmred\nx\ny",
-	]) {
-		assert.deepEqual(tailResultLines(text(input), 3), ["prered", "x", "y"]);
+test("live tails match textOutput across multiline string controls, nested escapes, and malformed blocks", () => {
+	const cases: Array<[ToolResult, number, string[]]> = [
+		[text("pre\x1b[31\n\tmred\nx\ny"), 4, ["pre[31", "\tmred", "x", "y"]],
+		[text("pre\x1b_hidden\npayload\x1b\\red\nx\ny"), 3, ["prered", "x", "y"]],
+		[text("pre\x1bPhidden\npayload\x1b\\red\nx\ny"), 3, ["prered", "x", "y"]],
+		[text("pre\x9d0;hidden\npayload\x9cred\nx\ny"), 3, ["prered", "x", "y"]],
+		[text("head\n\x1b]0;unterminated\nline2\nline3\nline4"), 3, ["head"]],
+		[text("head\n\x1b\x1b[0m]0;unterminated\nline2\nline3\nline4"), 3, ["head"]],
+		[text("head\n\x90unterminated\nline2\nline3\nline4"), 3, ["head"]],
+		[{
+			content: [
+				{ type: "text", text: null },
+				{ type: "text", text: "ok1\nok2" },
+				{ type: "text", text: 42 },
+			] as unknown as ToolResult["content"],
+			details: undefined,
+		}, 3, ["ok1", "ok2"]],
+	];
+	for (const [input, count, expected] of cases) {
+		assert.deepEqual(tailResultLines(input, count), expected);
+		assert.deepEqual(tailResultLines(input, count), textOutput(input).split("\n").filter((line) => line.trim()).slice(-count));
 	}
-	assert.deepEqual(tailResultLines(text("pre\x1b[31\nx\ny\nmred"), 3), ["prered"]);
-	assert.deepEqual(tailResultLines(text("pre\x1b[31\nfirst\nK\r  \nx\ny"), 3), ["x", "y"]);
-	assert.deepEqual(tailResultLines(text("m0\x1b[31\nGred\nx\ny"), 3), ["m0red", "x", "y"]);
-	assert.deepEqual(tailResultLines(text("pre\x1b[31\nHdone\nmred\nx\ny"), 3), ["mred", "x", "y"]);
-	assert.deepEqual(tailResultLines(text("pre\x1b_hidden\npayload\x1b\\red\nx\ny"), 3), ["prered", "x", "y"]);
 	// Smuggled C1 controls cannot re-form CSI sequences after C0 removal, while valid C1 CSI and indentation stay clean.
 	assert.deepEqual(
 		tailResultLines(text("\t  kept\n\x9b\x0131mhello\n\x9b32mclean\x9b0m\n\x7f\x9b\x9d\n"), 3),
@@ -237,7 +331,7 @@ test("live tails follow Pi's CSI parser across the cut, including skipped progre
 });
 
 test("call details are sanitized before coloring without changing native arguments", () => {
-	const unsafe = "first\x1b]52;c;Y2xpcA==\x07\x1b]52;c;Y2xpcA==\x1b\\\nsecond";
+	const unsafe = "\uFFF9\uFFFA\uFFFBfirst\x1b]52;c;Y2xpcA==\x07\x1b]52;c;Y2xpcA==\x1b\\\nsecond";
 	for (const [toolName, args] of [
 		["read", { path: unsafe }], ["edit", { path: unsafe }], ["write", { path: unsafe }],
 		["ls", { path: unsafe }], ["grep", { pattern: unsafe }], ["find", { pattern: unsafe }],
@@ -249,7 +343,7 @@ test("call details are sanitized before coloring without changing native argumen
 		const checkedTheme = {
 			...theme,
 			fg: (_color: string, value: string) => {
-				assert.doesNotMatch(value, /[\x00-\x1f\x7f-\x9f]/, toolName);
+				assert.doesNotMatch(value, /[\x00-\x1f\x7f-\x9f\uFFF9-\uFFFB]/, toolName);
 				return value;
 			},
 		} as unknown as Theme;
@@ -760,6 +854,7 @@ test("generic details prefer the identifying argument and stay bounded", () => {
 });
 
 test("generic summaries parse nothing and keep the first line last", () => {
+	assert.equal(summarizeGeneric(text("a\uFFF9b\uFFFAc\uFFFBd")), "1 line · abcd");
 	assert.equal(summarizeGeneric(text("### Title\n\nbody\n"), " · 1.0s"), "2 lines · 1.0s · Title");
 	assert.equal(summarizeGeneric(text("file.ts:1: hit")), "1 line · file.ts:1: hit");
 	assert.equal(summarizeGeneric(text("")), "Done");
@@ -890,6 +985,35 @@ test("tools without renderers expand into Pi's generic layout through the real c
 	assert.deepEqual(shown(), ["plain_tool", "query: q", "n: 1", "one   tab", "two"]);
 	row.setExpanded(false);
 	assert.deepEqual(shown(), ["● plain_tool(q)", "└  2 lines · one tab"]);
+});
+
+test("malformed result fields keep real generic rows on the sanitized rendering path", () => {
+	initTheme("dark");
+	const compact = createCompactRenderers("plain_tool", undefined, glyphs, undefined, true);
+	const tui = new TuiAltScreen(new ProcessTerminal(), false);
+	const row = new ToolExecutionComponent("plain_tool", "call-1", { "ke\uFFF9y": "v\uFFFAalu\uFFFBe" },
+		{ showImages: false }, compact, tui, "/repo");
+	const content = [
+		{ type: "text", text: null },
+		{ type: "text" },
+		{ type: "text", text: 42 },
+		{ type: "text", text: "first\x1b]0;HIDDEN\x07\x9b2A\nsecond" },
+		{ type: "image", data: "" },
+		{ type: "image", data: 42, mimeType: "image/png" },
+		{ type: "image", data: "", mimeType: "image/jpeg\x1b]0;HIDDEN\x07\x9b2A" },
+	] as unknown as Parameters<ToolExecutionComponent["updateResult"]>[0]["content"];
+	row.updateResult({ content, isError: false }, false);
+	const rendered = () => row.render(120).map((line) => {
+		const plain = line.replace(/\x1b\[[0-9;:]*m/g, "");
+		assert.doesNotMatch(plain, /[\x00-\x1f\x7f-\x9f\uFFF9-\uFFFB]|HIDDEN/);
+		return plain.trim();
+	}).filter(Boolean);
+	assert.deepEqual(rendered().slice(1), ["└  2 lines · 3 images · first"]);
+	row.setExpanded(true);
+	assert.deepEqual(rendered(), [
+		"plain_tool", "ke y: value", "first", "second",
+		"[Image: [image/unknown]]", "[Image: [image/png]]", "[Image: [image/jpeg]]",
+	]);
 });
 
 test("collapsed generic rows still show inline images because Pi draws them after self-rendered content", (t) => {
@@ -1066,6 +1190,11 @@ test("code previews keep blank lines, normalize CRLF and filter controls before 
 	assert.deepEqual(codeLines("\n"), [""]);
 	assert.deepEqual(codeLines("one\r\n\r\n\ttwo\r\n\r\n"), ["one", "", "   two", ""]);
 	assert.deepEqual(codeLines("\x1b[2~const\x1b]52;c;Y2xpcA==\x07\t值 = 1;\x00\x7f\x9f\uFFF9"), ["const   值 = 1;"]);
+	// Terminated multiline string sequences collapse cleanly; unterminated ones fail closed without leaking escapes.
+	assert.deepEqual(codeLines("head\n\x1bPmulti\nline\x1b\\tail"), ["head", "tail"]);
+	assert.deepEqual(codeLines("head\n\x1b]0;unterminated\nsecret"), ["head"]);
+	// Write line counts reflect raw source lines even when the file contains an unterminated escape sequence.
+	assert.equal(summarizeResult("write", text("ok"), { content: "\x1b]0;unterminated\nline2\nline3\n" }), "3 lines written");
 });
 
 test("write preview is neutral, numbered, and capped at 16 body rows", () => {
