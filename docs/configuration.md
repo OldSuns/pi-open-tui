@@ -30,7 +30,7 @@ Run `/open-tui` to configure the extension interactively. Options are grouped in
 
 A few behaviors worth noting:
 
-- **Extension & MCP tools** only appears when **Tool style** is set to **Compact**. Switching back to **Native** hides the row without resetting its saved value.
+- **Extension & MCP tools** only appears when **Tool style** is set to **Compact** or **Minimal**. Switching back to **Native** hides the row without resetting its saved value.
 - **Show beside model** only appears when **Extension statuses** is enabled. Turning off **Extension statuses** hides the child row without resetting its saved value.
 - Toggling the master **Enable Open TUI** switch installs or removes the UI once you close the dialog.
 - Existing config files are forward-compatible and need no manual migration.
@@ -47,8 +47,8 @@ A few behaviors worth noting:
 | `cursorStyle` | `"block"` | `"block"`, `"bar"`, `"barBlink"`, `"underline"`, or `"underlineBlink"` (non-block styles require terminal cursor-shape support) |
 | `icons.mode` | `"auto"` | `"auto"`, `"nerd"`, `"unicode"`, or `"ascii"` — see [Icons](#icons) |
 | `thinkingPeek.lines` | `1` | `0` (off), `1`, or `2` — live reasoning preview while Pi's Hide thinking is enabled |
-| `toolView.mode` | `"native"` | `"native"` or `"compact"` — applied when Pi creates each tool row |
-| `toolView.extensionTools` | `false` | Extends compact mode to extension, MCP, and built-in replacement tools |
+| `toolView.mode` | `"native"` | `"native"`, `"compact"`, or `"minimal"` — applied when Pi creates each tool row; `"minimal"` additionally folds consecutive intermediate tool calls (and hidden thinking placeholders) between visible assistant replies |
+| `toolView.extensionTools` | `false` | Extends compact and minimal modes to extension, MCP, and built-in replacement tools |
 | `toolView.exclude` | `[]` | Exact tool names (including built-ins) that always keep native rendering *(JSON-only)* |
 
 For example, the snippet below enables compact mode for all tools except `edit` and `subagent_wait`:
@@ -63,7 +63,7 @@ For example, the snippet below enables compact mode for all tools except `edit` 
 }
 ```
 
-Run `/reload` or start a new session to rebuild existing transcript rows with updated tool-view settings.
+Switching between **Compact** and **Minimal** immediately regroups existing tool rows managed by Open TUI. Run `/reload` or start a new session to rebuild all rows, including those created in **Native** mode.
 
 ### Footer options
 
@@ -155,7 +155,7 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 
 几点交互说明：
 
-- **包含扩展与 MCP 工具**仅在**工具显示样式**设为**紧凑**时显示；切回**原生**后会隐藏，但不会丢弃原有开关状态。
+- **包含扩展与 MCP 工具**仅在**工具显示样式**设为**精简**或**极简**时显示；切回**原生**后会隐藏，但不会丢弃原有开关状态。
 - **显示在模型旁**仅在**其他扩展状态**开启时显示；关闭**其他扩展状态**后会隐藏该子项，但不会丢弃原有开关状态。
 - 切换总开关**启用 Open TUI** 后，界面的挂载或卸载会延迟到关闭设置窗口时执行。
 - 旧版配置文件可直接沿用，无需手动迁移。
@@ -172,11 +172,11 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 | `cursorStyle` | `"block"` | `"block"`、`"bar"`、`"barBlink"`、`"underline"` 或 `"underlineBlink"`（非块状样式需要终端支持光标形状控制） |
 | `icons.mode` | `"auto"` | `"auto"`、`"nerd"`、`"unicode"` 或 `"ascii"`，详见[图标](#图标) |
 | `thinkingPeek.lines` | `1` | `0`（关闭）、`1` 或 `2`，在 Pi 开启 Hide thinking 时实时预览推理尾行 |
-| `toolView.mode` | `"native"` | `"native"` 或 `"compact"`，在 Pi 创建每条工具行时决定渲染方式 |
-| `toolView.extensionTools` | `false` | 紧凑模式下同时收纳扩展、MCP 以及同名替换内置工具的扩展 |
+| `toolView.mode` | `"native"` | `"native"`、`"compact"` 或 `"minimal"`（界面显示为原生 / 精简 / 极简），在 Pi 创建每条工具行时决定渲染方式；`"minimal"` 额外将可见助手正文之间的连续工具调用与隐藏思考占位折叠为单行摘要 |
+| `toolView.extensionTools` | `false` | 精简与极简模式下同时收纳扩展、MCP 以及同名替换内置工具的扩展 |
 | `toolView.exclude` | `[]` | 始终保持原生渲染的精确工具名列表，支持包含内置工具*（仅支持 JSON 配置）* |
 
-例如，下面的配置会为所有工具启用紧凑视图，但让 `edit` 和 `subagent_wait` 保持原生卡片：
+例如，下面的配置会为所有工具启用精简视图，但让 `edit` 和 `subagent_wait` 保持原生卡片：
 
 ```json
 {
@@ -188,7 +188,7 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 }
 ```
 
-修改工具视图相关设置后，执行 `/reload` 或新开会话即可让已有历史记录按新规则重建。
+在**精简**与**极简**之间切换时，Open TUI 已接管的工具行会立即重排。执行 `/reload` 或新开会话可按新设置重建所有工具行，包括原本以**原生**方式显示的行。
 
 ### 底栏选项
 

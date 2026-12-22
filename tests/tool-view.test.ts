@@ -46,6 +46,7 @@ import {
 	summarizeGeneric,
 	summarizeResult,
 	tailLines,
+	tailResultLines,
 	textOutput,
 } from "../extensions/open-tui/tool-view.ts";
 
@@ -267,6 +268,49 @@ test("tool output cleaning blocks nested CSI, 8-bit C1, DCS/OSC/APC/PM/SOS, RIS,
 		assert.ok(imageRendered.includes("[Image: [image/png]]"));
 	} finally {
 		setCapabilities(savedCaps);
+	}
+});
+
+test("live tails skip empty frames and preserve indentation and progress across blocks", () => {
+	const result: ToolResult = {
+		content: [
+			{ type: "text", text: "dropped\n  first  \r\n\x1b[33m\x1b[0m\n" },
+			{ type: "image", data: "AA==", mimeType: "image/png" },
+			{ type: "text", text: "\nold\rnew\r\r\n\t \n" },
+			{ type: "text", text: "\x01\n\x1b[32mlast\x1b[0m\r\n\n" },
+		],
+		details: undefined,
+	};
+	assert.deepEqual(tailResultLines(result, 3), ["  first  ", "new", "last"]);
+	assert.deepEqual(tailResultLines(result, 1), ["last"]);
+	assert.deepEqual(tailResultLines(text("\r\r\n\x1b[0m\n  "), 3), []);
+	assert.deepEqual(tailResultLines(text("a\nb"), 0), ["a", "b"]);
+	assert.deepEqual(tailLines("a\nb\nc", -1), ["b", "c"]);
+});
+
+test("live tails match textOutput for multiline, nested and C1 escapes cleaned per block", () => {
+	const blocks = (...values: unknown[]): ToolResult => ({
+		content: values.map((value) => ({ type: "text", text: value })) as ToolResult["content"],
+		details: undefined,
+	});
+	const cases: Array<[ToolResult, string[]]> = [
+		[blocks("pre\x1b[31", "mred"), ["pre[31", "mred"]],
+		[blocks("first\x1b]0;unterminated", "second\nthird"), ["first", "second", "third"]],
+		[blocks(null, "ok1\nok2", 42), ["ok1", "ok2"]],
+		[text("pre\x1b[31\n\tmred\nx"), ["pre[31", "\tmred", "x"]],
+		[text("a\nbefore\x1b]52;c;hidden\npayload\x07after\nb"), ["a", "beforeafter", "b"]],
+		[text("pre\x1b_hidden\npayload\x1b\\red\nx\ny"), ["prered", "x", "y"]],
+		[text("pre\x1bPhidden\npayload\x1b\\red\nx\ny"), ["prered", "x", "y"]],
+		[text("pre\x9d0;hidden\npayload\x9cred\nx\ny"), ["prered", "x", "y"]],
+		[text("head\n\x1b]0;unterminated\nline2\nline3\nline4"), ["head"]],
+		[text("head\n\x1b\x1b[0m]0;unterminated\nline2\nline3\nline4"), ["head"]],
+		[text("head\n\x90unterminated\nline2\nline3\nline4"), ["head"]],
+		// Removing C0 must not turn a smuggled C1 prefix into a valid CSI.
+		[text("\t  kept\n\x9b\x0131mhello\n\x9b32mclean\x9b0m\n\x7f\x9b\x9d\n"), ["\t  kept", "31mhello", "clean"]],
+	];
+	for (const [input, expected] of cases) {
+		assert.deepEqual(textOutput(input).split("\n").filter((line) => line.trim()).slice(-3), expected);
+		assert.deepEqual(tailResultLines(input, 3), expected);
 	}
 });
 
