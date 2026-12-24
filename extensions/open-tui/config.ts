@@ -1,5 +1,7 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import {
+	accessSync, chmodSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { IconMode } from "./icons.ts";
 
@@ -180,76 +182,140 @@ function deepMerge<T>(base: T, override: unknown): T {
 	return result as T;
 }
 
-export function ensureConfigExists(): void {
-	const path = getConfigPath();
-	if (existsSync(path)) return;
+function createDefaultConfig(path: string): "created" | "exists" | "error" {
 	try {
-		const agentDir = getAgentDir();
-		if (!existsSync(agentDir)) mkdirSync(agentDir, { recursive: true });
-		writeFileSync(path, JSON.stringify(DEFAULT_CONFIG, null, 2) + "\n", "utf8");
+		mkdirSync(dirname(path), { recursive: true });
 	} catch {
-		// ponytail: silent fallback — config creation is best-effort
+		return "error";
 	}
+	try {
+		writeFileSync(path, JSON.stringify(DEFAULT_CONFIG, null, 2) + "\n", { encoding: "utf8", flag: "wx" });
+		return "created";
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "EEXIST") return "exists";
+		if ((err as NodeJS.ErrnoException).syscall !== "open") {
+			try { unlinkSync(path); } catch { /* best effort */ }
+		}
+		return "error";
+	}
+}
+
+export function ensureConfigExists(): void {
+	createDefaultConfig(getConfigPath());
+}
+
+// Protect a repaired file until its settings have been loaded.
+let unreadablePath: string | undefined;
+let tmpSeq = 0;
+
+// Some Windows editors start the file with a byte order mark; an empty file has no overrides.
+function readConfigFile(path: string): unknown {
+	const raw = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
+	if (!raw.trim()) return {};
+	const parsed: unknown = JSON.parse(raw);
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+		throw new Error("Expected a JSON object");
+	}
+	return parsed;
 }
 
 export function loadConfig(notify?: (msg: string, level: "warning" | "info") => void): OpenTuiConfig {
 	const path = getConfigPath();
-	if (!existsSync(path)) {
-		ensureConfigExists();
-		return structuredClone(DEFAULT_CONFIG);
+	if (unreadablePath === path) unreadablePath = undefined;
+	for (let attempt = 0; ; attempt++) {
+		try {
+			const config = deepMerge(DEFAULT_CONFIG, readConfigFile(path));
+			if (typeof config.enabled !== "boolean") {
+				config.enabled = DEFAULT_CONFIG.enabled;
+			}
+			if (typeof config.header !== "boolean") {
+				config.header = DEFAULT_CONFIG.header;
+			}
+			if (typeof config.inlineFooter !== "boolean") {
+				config.inlineFooter = DEFAULT_CONFIG.inlineFooter;
+			}
+			if (typeof config.copyButtons !== "boolean") {
+				config.copyButtons = DEFAULT_CONFIG.copyButtons;
+			}
+			if (!CWD_FORMATS.includes(config.footerCwdFormat)) {
+				config.footerCwdFormat = DEFAULT_CONFIG.footerCwdFormat;
+			}
+			config.footerSegments = normalizeFlags(config.footerSegments, DEFAULT_CONFIG.footerSegments);
+			config.telemetry = normalizeFlags(config.telemetry, DEFAULT_CONFIG.telemetry);
+			if (typeof config.icons !== "object" || config.icons === null || !ICON_MODES.includes(config.icons.mode)) {
+				config.icons = structuredClone(DEFAULT_CONFIG.icons);
+			}
+			if (config.settingsLanguage !== "en" && config.settingsLanguage !== "zh") {
+				config.settingsLanguage = DEFAULT_CONFIG.settingsLanguage;
+			}
+			if (!CURSOR_STYLES.includes(config.cursorStyle)) {
+				config.cursorStyle = DEFAULT_CONFIG.cursorStyle;
+			}
+			if (typeof config.thinkingPeek !== "object" || config.thinkingPeek === null || Array.isArray(config.thinkingPeek)) {
+				config.thinkingPeek = structuredClone(DEFAULT_CONFIG.thinkingPeek);
+			} else {
+				config.thinkingPeek.lines = normalizeThinkingPeekLines(config.thinkingPeek.lines);
+			}
+			config.toolView = normalizeToolView(config.toolView);
+			return config;
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+				try {
+					if (!lstatSync(path, { throwIfNoEntry: false })) {
+						if (attempt === 0 && createDefaultConfig(path) === "exists") continue;
+						return structuredClone(DEFAULT_CONFIG);
+					}
+				} catch { /* Report the original read failure. */ }
+			}
+			unreadablePath = path;
+			notify?.(`open-tui config load error: ${err instanceof Error ? err.message : String(err)}`, "warning");
+			return structuredClone(DEFAULT_CONFIG);
+		}
+	}
+}
+
+export function trySaveConfig(config: OpenTuiConfig): "saved" | "unreadable" | "error" {
+	const path = getConfigPath();
+	let target = path;
+	let mode: number | undefined;
+	try {
+		let stat = lstatSync(path, { throwIfNoEntry: false });
+		if (stat?.isSymbolicLink()) {
+			target = realpathSync(path);
+			stat = statSync(target);
+		}
+		if (stat) {
+			if (unreadablePath === path) return "unreadable";
+			readConfigFile(target);
+			mode = stat.mode & 0o777;
+		}
+	} catch {
+		return "unreadable";
 	}
 
+	let output: string | undefined;
 	try {
-		const raw = readFileSync(path, "utf8");
-		const parsed: unknown = JSON.parse(raw);
-		const config = deepMerge(DEFAULT_CONFIG, parsed);
-		if (typeof config.enabled !== "boolean") {
-			config.enabled = DEFAULT_CONFIG.enabled;
+		if (mode === undefined) mkdirSync(dirname(path), { recursive: true });
+		else accessSync(target, constants.W_OK);
+		const contents = JSON.stringify(config, null, 2) + "\n";
+		output = mode === undefined ? path : join(dirname(target), `.open-tui.${process.pid}.${++tmpSeq}.tmp`);
+		writeFileSync(output, contents, { flag: "wx", mode: mode ?? 0o600 });
+		if (mode !== undefined) {
+			// Creation applies the process umask even with an explicit mode.
+			if (process.platform !== "win32") chmodSync(output, mode);
+			renameSync(output, target);
 		}
-		if (typeof config.header !== "boolean") {
-			config.header = DEFAULT_CONFIG.header;
-		}
-		if (typeof config.inlineFooter !== "boolean") {
-			config.inlineFooter = DEFAULT_CONFIG.inlineFooter;
-		}
-		if (typeof config.copyButtons !== "boolean") {
-			config.copyButtons = DEFAULT_CONFIG.copyButtons;
-		}
-		if (!CWD_FORMATS.includes(config.footerCwdFormat)) {
-			config.footerCwdFormat = DEFAULT_CONFIG.footerCwdFormat;
-		}
-		config.footerSegments = normalizeFlags(config.footerSegments, DEFAULT_CONFIG.footerSegments);
-		config.telemetry = normalizeFlags(config.telemetry, DEFAULT_CONFIG.telemetry);
-		if (typeof config.icons !== "object" || config.icons === null || !ICON_MODES.includes(config.icons.mode)) {
-			config.icons = structuredClone(DEFAULT_CONFIG.icons);
-		}
-		if (config.settingsLanguage !== "en" && config.settingsLanguage !== "zh") {
-			config.settingsLanguage = DEFAULT_CONFIG.settingsLanguage;
-		}
-		if (!CURSOR_STYLES.includes(config.cursorStyle)) {
-			config.cursorStyle = DEFAULT_CONFIG.cursorStyle;
-		}
-		if (typeof config.thinkingPeek !== "object" || config.thinkingPeek === null || Array.isArray(config.thinkingPeek)) {
-			config.thinkingPeek = structuredClone(DEFAULT_CONFIG.thinkingPeek);
-		} else {
-			config.thinkingPeek.lines = normalizeThinkingPeekLines(config.thinkingPeek.lines);
-		}
-		config.toolView = normalizeToolView(config.toolView);
-		return config;
+		if (unreadablePath === path) unreadablePath = undefined;
+		return "saved";
 	} catch (err) {
-		notify?.(`open-tui config parse error: ${err instanceof Error ? err.message : String(err)}`, "warning");
-		return structuredClone(DEFAULT_CONFIG);
+		// A failed exclusive open may refer to someone else's file.
+		if (output && (err as NodeJS.ErrnoException).syscall !== "open") {
+			try { unlinkSync(output); } catch { /* best effort */ }
+		}
+		return "error";
 	}
 }
 
 export function saveConfig(config: OpenTuiConfig): boolean {
-	const path = getConfigPath();
-	try {
-		const agentDir = getAgentDir();
-		if (!existsSync(agentDir)) mkdirSync(agentDir, { recursive: true });
-		writeFileSync(path, JSON.stringify(config, null, 2) + "\n", "utf8");
-		return true;
-	} catch {
-		return false;
-	}
+	return trySaveConfig(config) === "saved";
 }

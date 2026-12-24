@@ -56,7 +56,7 @@ pi -e npm:pi-open-tui
 - `Enter` / `Space`：切换开关或枚举值
 - `Esc` / `q`：关闭窗口
 
-配置保存在 Pi 的 agent 目录下的 `open-tui.json` 中（默认 `~/.pi/agent`，设置了 `PI_CODING_AGENT_DIR` 时以环境变量为准）。如果写入磁盘失败，界面会给出提示，且本次改动仅在当前会话生效。
+配置保存在 Pi 的 agent 目录下的 `open-tui.json` 中（默认 `~/.pi/agent`，设置了 `PI_CODING_AGENT_DIR` 时以环境变量为准）。如果写入磁盘失败，界面会给出提示，且本次改动仅在当前会话生效。若文件无法读取或无法解析为 JSON 对象，扩展会保留原文件。修复后执行 `/reload` 即可。
 
 | 设置项 | `/open-tui` 中的位置 | 默认值 |
 | --- | --- | --- |

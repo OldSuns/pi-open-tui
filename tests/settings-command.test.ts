@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 import { createEventBus, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
@@ -372,11 +373,169 @@ test("cycles tool styles and keeps extension settings when the native style hide
 	assert.doesNotMatch(zhSettings.component.render(80).join("\n"), /包含扩展与 MCP 工具/);
 });
 
+test("loads a configuration file that starts with a byte order mark or is empty", (t) => {
+	const agentDir = temporaryDirectory(t, "open-tui-bom-");
+	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const path = join(agentDir, "open-tui.json");
+	const warnings: string[] = [];
+
+	writeFileSync(path, '\uFEFF{"header": false}');
+	assert.equal(loadConfig((message) => warnings.push(message)).header, false);
+
+	for (const text of ["", " \n", "\uFEFF"]) {
+		writeFileSync(path, text);
+		assert.deepEqual(loadConfig((message) => warnings.push(message)), DEFAULT_CONFIG);
+		assert.equal(saveConfig(DEFAULT_CONFIG), true);
+	}
+	assert.deepEqual(warnings, []);
+});
+
+test("does not save over a configuration file that could not be loaded", (t) => {
+	const agentDir = temporaryDirectory(t, "open-tui-broken-");
+	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const path = join(agentDir, "open-tui.json");
+	const broken = '{"header": false,}';
+	const fixed = '{"header": false}';
+
+	// Broken at load time: still refused after the file is fixed, until it is loaded again.
+	for (const text of [broken, "[]", "null", "false", "42", '"text"']) {
+		writeFileSync(path, text);
+		const warnings: string[] = [];
+		const config = loadConfig((_, level) => warnings.push(level));
+		assert.deepEqual(warnings, ["warning"]);
+		assert.deepEqual(config, DEFAULT_CONFIG);
+		config.header = false;
+		assert.equal(DEFAULT_CONFIG.header, true);
+		assert.equal(saveConfig(config), false);
+		assert.equal(readFileSync(path, "utf8"), text);
+	}
+	writeFileSync(path, fixed);
+	const otherDir = temporaryDirectory(t, "open-tui-other-");
+	process.env.PI_CODING_AGENT_DIR = otherDir;
+	writeFileSync(join(otherDir, "open-tui.json"), "{}");
+	assert.equal(saveConfig(DEFAULT_CONFIG), true);
+	loadConfig();
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	assert.equal(saveConfig(DEFAULT_CONFIG), false);
+	assert.equal(readFileSync(path, "utf8"), fixed);
+	loadConfig();
+	assert.equal(saveConfig(DEFAULT_CONFIG), true);
+
+	// Broken after a good load.
+	writeFileSync(path, broken);
+	assert.equal(saveConfig(DEFAULT_CONFIG), false);
+	assert.equal(readFileSync(path, "utf8"), broken);
+
+	// A deleted file has nothing to protect.
+	loadConfig();
+	rmSync(path);
+	assert.equal(saveConfig(DEFAULT_CONFIG), true);
+	assert.equal(saveConfig({ ...DEFAULT_CONFIG, header: false }), true);
+	assert.equal(JSON.parse(readFileSync(path, "utf8")).header, false);
+});
+
+test("updates the symlink target and protects a dangling config link", (t) => {
+	const agentDir = temporaryDirectory(t, "open-tui-link-");
+	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const path = join(agentDir, "open-tui.json");
+	const target = join(temporaryDirectory(t, "open-tui-dotfiles-"), process.platform === "win32" ? "settings.json" : `${"s".repeat(250)}.json`);
+	writeFileSync(target, "{}");
+	try {
+		fs.symlinkSync(target, path, "file");
+	} catch (err) {
+		if (process.platform === "win32" && (err as NodeJS.ErrnoException).code === "EPERM") return t.skip("Symlinks unavailable");
+		throw err;
+	}
+	assert.equal(saveConfig({ ...DEFAULT_CONFIG, header: false }), true);
+	assert.equal(fs.lstatSync(path).isSymbolicLink(), true);
+	assert.equal(JSON.parse(readFileSync(target, "utf8")).header, false);
+
+	rmSync(target);
+	const warnings: string[] = [];
+	assert.deepEqual(loadConfig((_, level) => warnings.push(level)), DEFAULT_CONFIG);
+	assert.deepEqual(warnings, ["warning"]);
+	assert.equal(saveConfig(DEFAULT_CONFIG), false);
+	assert.equal(fs.lstatSync(path).isSymbolicLink(), true);
+	writeFileSync(target, "{}");
+	assert.equal(saveConfig(DEFAULT_CONFIG), false);
+	loadConfig();
+	assert.equal(saveConfig(DEFAULT_CONFIG), true);
+});
+
+test("reloads a concurrently created config file and cleans up a partial default creation", (t) => {
+	const agentDir = temporaryDirectory(t, "open-tui-create-race-");
+	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const path = join(agentDir, "open-tui.json");
+	const write = fs.writeFileSync;
+
+	const raced = t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof write>) => {
+		if (args[0] !== path) return write(...args);
+		write(path, '{"header": false}', { flag: "wx" });
+		throw Object.assign(new Error("EEXIST"), { code: "EEXIST", syscall: "open" });
+	});
+	try {
+		syncBuiltinESMExports();
+		assert.equal(loadConfig().header, false);
+	} finally {
+		raced.mock.restore();
+		syncBuiltinESMExports();
+	}
+
+	rmSync(path);
+	const partial = t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof write>) => {
+		if (args[0] !== path) return write(...args);
+		write(path, "{", { flag: "wx" });
+		throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC", syscall: "write" });
+	});
+	try {
+		syncBuiltinESMExports();
+		assert.deepEqual(loadConfig(), DEFAULT_CONFIG);
+	} finally {
+		partial.mock.restore();
+		syncBuiltinESMExports();
+	}
+	assert.deepEqual(readdirSync(agentDir), []);
+});
+
+test("protects settings after directory access is restored and respects file permissions", (t) => {
+	if (process.platform === "win32" || process.geteuid?.() === 0) return t.skip("Requires POSIX permission checks");
+	const agentDir = temporaryDirectory(t, "open-tui-permissions-");
+	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const path = join(agentDir, "open-tui.json");
+	const original = '{"header": false}';
+	writeFileSync(path, original);
+	const warnings: string[] = [];
+	chmodSync(agentDir, 0o600);
+	try {
+		assert.deepEqual(loadConfig((_, level) => warnings.push(level)), DEFAULT_CONFIG);
+	} finally {
+		chmodSync(agentDir, 0o700);
+	}
+	assert.deepEqual(warnings, ["warning"]);
+	assert.equal(saveConfig(DEFAULT_CONFIG), false);
+	assert.equal(readFileSync(path, "utf8"), original);
+	assert.equal(loadConfig().header, false);
+
+	chmodSync(path, 0o444);
+	assert.equal(saveConfig(DEFAULT_CONFIG), false);
+	assert.equal(readFileSync(path, "utf8"), original);
+	assert.equal(fs.statSync(path).mode & 0o777, 0o444);
+	chmodSync(path, 0o644);
+	assert.equal(saveConfig(DEFAULT_CONFIG), true);
+	assert.equal(fs.statSync(path).mode & 0o777, 0o644);
+});
+
 test("toggles the header without resetting a disabled slot and warns when persistence fails", async (t) => {
 	const agentDir = temporaryDirectory(t, "pi-open-tui-");
 	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
 	process.env.PI_CODING_AGENT_DIR = agentDir;
-	writeFileSync(join(agentDir, "open-tui.json"), JSON.stringify({ ...DEFAULT_CONFIG, header: false }));
+	const path = join(agentDir, "open-tui.json");
+	writeFileSync(path, JSON.stringify({ ...DEFAULT_CONFIG, header: false }));
 	const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
 	let command: ((args: string, ctx: ExtensionContext) => unknown) | undefined;
 	let settings: SettingsComponent | undefined;
@@ -415,14 +574,49 @@ test("toggles the header without resetting a disabled slot and warns when persis
 	assert.match(selectedLine(settings), /Custom header/);
 	settings.handleInput(" ");
 	assert.equal(notifications.length, 0);
-	rmSync(join(agentDir, "open-tui.json"));
-	mkdirSync(join(agentDir, "open-tui.json"));
+	rmSync(path);
+	mkdirSync(path);
 	settings.handleInput(" ");
 	assert.equal(notifications.length, 1);
 	assert.equal(notifications[0]?.level, "warning");
 	assert.match(notifications[0]?.message ?? "", /apply for this session but could not be saved/);
 	assert.equal(typeof headers[0], "function");
 	assert.deepEqual(headers.slice(1), [undefined], "disabling restores Pi's built-in header once");
+
+	rmSync(path, { recursive: true });
+	writeFileSync(path, "{,");
+	settings.handleInput(" ");
+	assert.match(notifications[1]?.message ?? "", /left unchanged\. Fix the file, then run \/reload/);
+	settings.handleInput("\x1b[B");
+	settings.handleInput(" ");
+	assert.match(notifications[2]?.message ?? "", /已保持原样。请修复该文件后执行 \/reload/);
+	assert.equal(readFileSync(path, "utf8"), "{,");
+
+	// A partial write must leave the last valid settings intact and allow a retry.
+	writeFileSync(path, "{}");
+	const write = fs.writeFileSync;
+	const failing = t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof write>) => {
+		const [target] = args;
+		if (typeof target !== "string" || !target.startsWith(join(agentDir, ".open-tui.")) || !target.endsWith(".tmp")) return write(...args);
+		write(target, "{", { flag: "wx" });
+		throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+	});
+	try {
+		syncBuiltinESMExports();
+		settings.handleInput(" ");
+		assert.match(notifications[3]?.message ?? "", /Check configuration directory permissions and free space/);
+		settings.handleInput(" ");
+		assert.match(notifications[4]?.message ?? "", /请检查配置目录权限和可用空间/);
+	} finally {
+		failing.mock.restore();
+		syncBuiltinESMExports();
+	}
+	assert.equal(readFileSync(path, "utf8"), "{}");
+	assert.deepEqual(readdirSync(agentDir), ["open-tui.json"]);
+	settings.handleInput("\x1b[A");
+	settings.handleInput(" ");
+	assert.equal(notifications.length, 5);
+	assert.equal(JSON.parse(readFileSync(path, "utf8")).settingsLanguage, "zh");
 });
 
 test("configures the hostname footer segment", async () => {

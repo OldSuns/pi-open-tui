@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type OpenTuiConfig, DEFAULT_CONFIG, ensureConfigExists, loadConfig, saveConfig } from "./config.ts";
+import { type OpenTuiConfig, DEFAULT_CONFIG, loadConfig, trySaveConfig } from "./config.ts";
 import { installCopyButtons, markCopyScope } from "./copy-buttons.ts";
 import { installEditor } from "./editor.ts";
 import { installFooter } from "./footer.ts";
@@ -250,7 +250,6 @@ export default function (pi: ExtensionAPI) {
 		state.lastDoneIn = undefined;
 		invalidateUsageCache();
 
-		ensureConfigExists();
 		config = loadConfig((msg, level) => ctx.ui.notify(msg, level));
 		configLoaded = true;
 		clearPeekLabel(ctx);
@@ -448,10 +447,19 @@ export default function (pi: ExtensionAPI) {
 				|| config.toolView.mode !== newConfig.toolView.mode
 				|| config.icons.mode !== newConfig.icons.mode;
 			const thinkingPeekLinesChanged = config.thinkingPeek.lines !== newConfig.thinkingPeek.lines;
-			if (!saveConfig(newConfig)) {
-				lastCtx?.ui.notify(newConfig.settingsLanguage === "zh"
-					? "open-tui 设置本次生效，但未保存到磁盘。请检查配置目录权限和可用空间。"
-					: "open-tui settings apply for this session but could not be saved. Check configuration directory permissions and free space.", "warning");
+			const result = trySaveConfig(newConfig);
+			if (result !== "saved") {
+				const zh = newConfig.settingsLanguage === "zh";
+				const reason = result === "unreadable"
+					? zh
+						? "open-tui.json 无法读取或解析，已保持原样。请修复该文件后执行 /reload。"
+						: "open-tui.json could not be read or parsed, so it was left unchanged. Fix the file, then run /reload."
+					: zh
+						? "请检查配置目录权限和可用空间。"
+						: "Check configuration directory permissions and free space.";
+				lastCtx?.ui.notify(zh
+					? `open-tui 设置本次生效，但未保存到磁盘。${reason}`
+					: `open-tui settings apply for this session but could not be saved. ${reason}`, "warning");
 			}
 			config = newConfig;
 			if (newConfig.thinkingPeek.lines === 0 || !newConfig.enabled) {
