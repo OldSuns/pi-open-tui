@@ -372,6 +372,24 @@ test("cycles tool styles and keeps extension settings when the native style hide
 	assert.doesNotMatch(zhSettings.component.render(80).join("\n"), /包含扩展与 MCP 工具/);
 });
 
+test("loads a configuration file that starts with a byte order mark or is empty", (t) => {
+	const agentDir = temporaryDirectory(t, "open-tui-bom-");
+	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const path = join(agentDir, "open-tui.json");
+	const warnings: string[] = [];
+
+	writeFileSync(path, '\uFEFF{"header": false}');
+	assert.equal(loadConfig((message) => warnings.push(message)).header, false);
+
+	for (const text of ["", " \n", "\uFEFF"]) {
+		writeFileSync(path, text);
+		assert.deepEqual(loadConfig((message) => warnings.push(message)), DEFAULT_CONFIG);
+		assert.equal(saveConfig(DEFAULT_CONFIG), true);
+	}
+	assert.deepEqual(warnings, []);
+});
+
 test("toggles the header without resetting a disabled slot and warns when persistence fails", async (t) => {
 	const agentDir = temporaryDirectory(t, "pi-open-tui-");
 	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);

@@ -192,6 +192,12 @@ export function ensureConfigExists(): void {
 	}
 }
 
+// Some Windows editors start the file with a byte order mark; an empty file has no overrides.
+function readConfigFile(path: string): unknown {
+	const raw = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
+	return raw.trim() ? JSON.parse(raw) : {};
+}
+
 export function loadConfig(notify?: (msg: string, level: "warning" | "info") => void): OpenTuiConfig {
 	const path = getConfigPath();
 	if (!existsSync(path)) {
@@ -200,9 +206,7 @@ export function loadConfig(notify?: (msg: string, level: "warning" | "info") => 
 	}
 
 	try {
-		const raw = readFileSync(path, "utf8");
-		const parsed: unknown = JSON.parse(raw);
-		const config = deepMerge(DEFAULT_CONFIG, parsed);
+		const config = deepMerge(DEFAULT_CONFIG, readConfigFile(path));
 		if (typeof config.enabled !== "boolean") {
 			config.enabled = DEFAULT_CONFIG.enabled;
 		}
