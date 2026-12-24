@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 import { createEventBus, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
@@ -479,6 +480,22 @@ test("toggles the header without resetting a disabled slot and warns when persis
 	settings.handleInput(" ");
 	assert.match(notifications[1]?.message ?? "", /left unchanged\. Fix the file, then run \/reload/);
 	assert.equal(readFileSync(join(agentDir, "open-tui.json"), "utf8"), "{,");
+
+	// A write that fails partway must not be reported as having left the file alone.
+	writeFileSync(join(agentDir, "open-tui.json"), "{}");
+	await handlers.get("session_start")?.({ type: "session_start" }, ctx);
+	const write = fs.writeFileSync;
+	const failing = t.mock.method(fs, "writeFileSync", (path: fs.PathOrFileDescriptor) => {
+		write(path, "{");
+		throw new Error("ENOSPC");
+	});
+	syncBuiltinESMExports();
+	t.after(() => {
+		failing.mock.restore();
+		syncBuiltinESMExports();
+	});
+	settings.handleInput(" ");
+	assert.match(notifications.at(-1)?.message ?? "", /Check configuration directory permissions and free space/);
 });
 
 test("configures the hostname footer segment", async () => {

@@ -448,9 +448,11 @@ export default function (pi: ExtensionAPI) {
 				|| config.toolView.mode !== newConfig.toolView.mode
 				|| config.icons.mode !== newConfig.icons.mode;
 			const thinkingPeekLinesChanged = config.thinkingPeek.lines !== newConfig.thinkingPeek.lines;
+			// Checked before saving: a write that fails partway leaves a file that no longer parses.
+			const unreadable = isConfigUnreadable();
 			if (!saveConfig(newConfig)) {
 				const zh = newConfig.settingsLanguage === "zh";
-				const reason = isConfigUnreadable()
+				const reason = unreadable
 					? zh
 						? "open-tui.json 无法读取或解析，已保持原样。请修复该文件后执行 /reload。"
 						: "open-tui.json could not be read or parsed, so it was left unchanged. Fix the file, then run /reload."
