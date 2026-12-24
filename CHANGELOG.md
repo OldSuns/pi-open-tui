@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Stop `/open-tui` from replacing an `open-tui.json` that could not be read or parsed with default settings.
+- Load an `open-tui.json` that starts with a byte order mark, and treat an empty file as no overrides.
+
 ## [0.5.1] - 2026-12-22
 
 ### Added

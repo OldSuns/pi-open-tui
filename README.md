@@ -56,7 +56,7 @@ Run `/open-tui` to open the interactive settings dialog. It organizes options in
 - `Enter` / `Space` — toggle or cycle value
 - `Esc` / `q` — close
 
-Settings are saved to `open-tui.json` in Pi's agent directory (`~/.pi/agent` by default, or `PI_CODING_AGENT_DIR` when set). If writing to disk fails, a warning lets you know your changes apply to the current session only.
+Settings are saved to `open-tui.json` in Pi's agent directory (`~/.pi/agent` by default, or `PI_CODING_AGENT_DIR` when set). If writing to disk fails, a warning lets you know your changes apply to the current session only. A file that can't be read or parsed is never saved over: fix it, then run `/reload`.
 
 | Setting | Location in `/open-tui` | Default |
 | --- | --- | --- |
