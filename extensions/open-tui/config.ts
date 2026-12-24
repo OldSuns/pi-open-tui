@@ -182,14 +182,26 @@ function deepMerge<T>(base: T, override: unknown): T {
 	return result as T;
 }
 
-export function ensureConfigExists(): void {
-	const path = getConfigPath();
+function createDefaultConfig(path: string): "created" | "exists" | "error" {
 	try {
 		mkdirSync(dirname(path), { recursive: true });
-		writeFileSync(path, JSON.stringify(DEFAULT_CONFIG, null, 2) + "\n", { encoding: "utf8", flag: "wx" });
 	} catch {
-		// Default creation is best-effort and must never replace an existing file.
+		return "error";
 	}
+	try {
+		writeFileSync(path, JSON.stringify(DEFAULT_CONFIG, null, 2) + "\n", { encoding: "utf8", flag: "wx" });
+		return "created";
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "EEXIST") return "exists";
+		if ((err as NodeJS.ErrnoException).syscall !== "open") {
+			try { unlinkSync(path); } catch { /* best effort */ }
+		}
+		return "error";
+	}
+}
+
+export function ensureConfigExists(): void {
+	createDefaultConfig(getConfigPath());
 }
 
 // Protect a repaired file until its settings have been loaded.
@@ -210,53 +222,55 @@ function readConfigFile(path: string): unknown {
 export function loadConfig(notify?: (msg: string, level: "warning" | "info") => void): OpenTuiConfig {
 	const path = getConfigPath();
 	if (unreadablePath === path) unreadablePath = undefined;
-	try {
-		const config = deepMerge(DEFAULT_CONFIG, readConfigFile(path));
-		if (typeof config.enabled !== "boolean") {
-			config.enabled = DEFAULT_CONFIG.enabled;
+	for (let attempt = 0; ; attempt++) {
+		try {
+			const config = deepMerge(DEFAULT_CONFIG, readConfigFile(path));
+			if (typeof config.enabled !== "boolean") {
+				config.enabled = DEFAULT_CONFIG.enabled;
+			}
+			if (typeof config.header !== "boolean") {
+				config.header = DEFAULT_CONFIG.header;
+			}
+			if (typeof config.inlineFooter !== "boolean") {
+				config.inlineFooter = DEFAULT_CONFIG.inlineFooter;
+			}
+			if (typeof config.copyButtons !== "boolean") {
+				config.copyButtons = DEFAULT_CONFIG.copyButtons;
+			}
+			if (!CWD_FORMATS.includes(config.footerCwdFormat)) {
+				config.footerCwdFormat = DEFAULT_CONFIG.footerCwdFormat;
+			}
+			config.footerSegments = normalizeFlags(config.footerSegments, DEFAULT_CONFIG.footerSegments);
+			config.telemetry = normalizeFlags(config.telemetry, DEFAULT_CONFIG.telemetry);
+			if (typeof config.icons !== "object" || config.icons === null || !ICON_MODES.includes(config.icons.mode)) {
+				config.icons = structuredClone(DEFAULT_CONFIG.icons);
+			}
+			if (config.settingsLanguage !== "en" && config.settingsLanguage !== "zh") {
+				config.settingsLanguage = DEFAULT_CONFIG.settingsLanguage;
+			}
+			if (!CURSOR_STYLES.includes(config.cursorStyle)) {
+				config.cursorStyle = DEFAULT_CONFIG.cursorStyle;
+			}
+			if (typeof config.thinkingPeek !== "object" || config.thinkingPeek === null || Array.isArray(config.thinkingPeek)) {
+				config.thinkingPeek = structuredClone(DEFAULT_CONFIG.thinkingPeek);
+			} else {
+				config.thinkingPeek.lines = normalizeThinkingPeekLines(config.thinkingPeek.lines);
+			}
+			config.toolView = normalizeToolView(config.toolView);
+			return config;
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+				try {
+					if (!lstatSync(path, { throwIfNoEntry: false })) {
+						if (attempt === 0 && createDefaultConfig(path) === "exists") continue;
+						return structuredClone(DEFAULT_CONFIG);
+					}
+				} catch { /* Report the original read failure. */ }
+			}
+			unreadablePath = path;
+			notify?.(`open-tui config load error: ${err instanceof Error ? err.message : String(err)}`, "warning");
+			return structuredClone(DEFAULT_CONFIG);
 		}
-		if (typeof config.header !== "boolean") {
-			config.header = DEFAULT_CONFIG.header;
-		}
-		if (typeof config.inlineFooter !== "boolean") {
-			config.inlineFooter = DEFAULT_CONFIG.inlineFooter;
-		}
-		if (typeof config.copyButtons !== "boolean") {
-			config.copyButtons = DEFAULT_CONFIG.copyButtons;
-		}
-		if (!CWD_FORMATS.includes(config.footerCwdFormat)) {
-			config.footerCwdFormat = DEFAULT_CONFIG.footerCwdFormat;
-		}
-		config.footerSegments = normalizeFlags(config.footerSegments, DEFAULT_CONFIG.footerSegments);
-		config.telemetry = normalizeFlags(config.telemetry, DEFAULT_CONFIG.telemetry);
-		if (typeof config.icons !== "object" || config.icons === null || !ICON_MODES.includes(config.icons.mode)) {
-			config.icons = structuredClone(DEFAULT_CONFIG.icons);
-		}
-		if (config.settingsLanguage !== "en" && config.settingsLanguage !== "zh") {
-			config.settingsLanguage = DEFAULT_CONFIG.settingsLanguage;
-		}
-		if (!CURSOR_STYLES.includes(config.cursorStyle)) {
-			config.cursorStyle = DEFAULT_CONFIG.cursorStyle;
-		}
-		if (typeof config.thinkingPeek !== "object" || config.thinkingPeek === null || Array.isArray(config.thinkingPeek)) {
-			config.thinkingPeek = structuredClone(DEFAULT_CONFIG.thinkingPeek);
-		} else {
-			config.thinkingPeek.lines = normalizeThinkingPeekLines(config.thinkingPeek.lines);
-		}
-		config.toolView = normalizeToolView(config.toolView);
-		return config;
-	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-			try {
-				if (!lstatSync(path, { throwIfNoEntry: false })) {
-					ensureConfigExists();
-					return structuredClone(DEFAULT_CONFIG);
-				}
-			} catch { /* Report the original read failure. */ }
-		}
-		unreadablePath = path;
-		notify?.(`open-tui config load error: ${err instanceof Error ? err.message : String(err)}`, "warning");
-		return structuredClone(DEFAULT_CONFIG);
 	}
 }
 
@@ -284,7 +298,7 @@ export function trySaveConfig(config: OpenTuiConfig): "saved" | "unreadable" | "
 		if (mode === undefined) mkdirSync(dirname(path), { recursive: true });
 		else accessSync(target, constants.W_OK);
 		const contents = JSON.stringify(config, null, 2) + "\n";
-		output = mode === undefined ? path : `${target}.${process.pid}.${++tmpSeq}.tmp`;
+		output = mode === undefined ? path : join(dirname(target), `.open-tui.${process.pid}.${++tmpSeq}.tmp`);
 		writeFileSync(output, contents, { flag: "wx", mode: mode ?? 0o600 });
 		if (mode !== undefined) {
 			// Creation applies the process umask even with an explicit mode.

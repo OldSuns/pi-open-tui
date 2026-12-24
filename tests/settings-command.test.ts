@@ -441,7 +441,7 @@ test("updates the symlink target and protects a dangling config link", (t) => {
 	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	const path = join(agentDir, "open-tui.json");
-	const target = join(temporaryDirectory(t, "open-tui-dotfiles-"), "settings.json");
+	const target = join(temporaryDirectory(t, "open-tui-dotfiles-"), process.platform === "win32" ? "settings.json" : `${"s".repeat(250)}.json`);
 	writeFileSync(target, "{}");
 	try {
 		fs.symlinkSync(target, path, "file");
@@ -463,6 +463,42 @@ test("updates the symlink target and protects a dangling config link", (t) => {
 	assert.equal(saveConfig(DEFAULT_CONFIG), false);
 	loadConfig();
 	assert.equal(saveConfig(DEFAULT_CONFIG), true);
+});
+
+test("reloads a concurrently created config file and cleans up a partial default creation", (t) => {
+	const agentDir = temporaryDirectory(t, "open-tui-create-race-");
+	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const path = join(agentDir, "open-tui.json");
+	const write = fs.writeFileSync;
+
+	const raced = t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof write>) => {
+		if (args[0] !== path) return write(...args);
+		write(path, '{"header": false}', { flag: "wx" });
+		throw Object.assign(new Error("EEXIST"), { code: "EEXIST", syscall: "open" });
+	});
+	try {
+		syncBuiltinESMExports();
+		assert.equal(loadConfig().header, false);
+	} finally {
+		raced.mock.restore();
+		syncBuiltinESMExports();
+	}
+
+	rmSync(path);
+	const partial = t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof write>) => {
+		if (args[0] !== path) return write(...args);
+		write(path, "{", { flag: "wx" });
+		throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC", syscall: "write" });
+	});
+	try {
+		syncBuiltinESMExports();
+		assert.deepEqual(loadConfig(), DEFAULT_CONFIG);
+	} finally {
+		partial.mock.restore();
+		syncBuiltinESMExports();
+	}
+	assert.deepEqual(readdirSync(agentDir), []);
 });
 
 test("protects settings after directory access is restored and respects file permissions", (t) => {
@@ -561,7 +597,7 @@ test("toggles the header without resetting a disabled slot and warns when persis
 	const write = fs.writeFileSync;
 	const failing = t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof write>) => {
 		const [target] = args;
-		if (typeof target !== "string" || !target.startsWith(`${path}.`) || !target.endsWith(".tmp")) return write(...args);
+		if (typeof target !== "string" || !target.startsWith(join(agentDir, ".open-tui.")) || !target.endsWith(".tmp")) return write(...args);
 		write(target, "{", { flag: "wx" });
 		throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
 	});
