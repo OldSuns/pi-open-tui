@@ -418,6 +418,8 @@ test("does not save over a configuration file that could not be loaded", (t) => 
 	loadConfig();
 	rmSync(path);
 	assert.equal(saveConfig(DEFAULT_CONFIG), true);
+	assert.equal(saveConfig({ ...DEFAULT_CONFIG, header: false }), true);
+	assert.equal(JSON.parse(readFileSync(path, "utf8")).header, false);
 });
 
 test("toggles the header without resetting a disabled slot and warns when persistence fails", async (t) => {

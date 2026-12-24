@@ -271,6 +271,7 @@ export function saveConfig(config: OpenTuiConfig): boolean {
 		const agentDir = getAgentDir();
 		if (!existsSync(agentDir)) mkdirSync(agentDir, { recursive: true });
 		writeFileSync(path, JSON.stringify(config, null, 2) + "\n", "utf8");
+		loadFailed = false;
 		return true;
 	} catch {
 		return false;
