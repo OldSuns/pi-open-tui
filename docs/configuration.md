@@ -11,7 +11,7 @@ For installation and feature previews, see the [README](../README.md). This guid
 Settings live in Pi's agent directory: `~/.pi/agent/open-tui.json` by default, or `<PI_CODING_AGENT_DIR>/open-tui.json` when `PI_CODING_AGENT_DIR` is set. If the file doesn't exist yet and the directory is writable, `pi-open-tui` creates it with the default configuration.
 
 - **Partial overrides**: You only need to include the keys you want to change; omitted fields inherit [the defaults](#default-json).
-- **Validation**: Flags must be JSON booleans (`true` / `false`), not strings like `"false"`. Invalid values for known keys fall back to their defaults. If the file is unreadable or contains invalid JSON, `pi-open-tui` falls back to defaults, shows a warning, and does not save over the file until it has been fixed and reloaded. A leading byte order mark is accepted, and an empty file counts as no overrides.
+- **Validation**: Flags must be JSON booleans (`true` / `false`), not strings like `"false"`. Invalid values for known keys fall back to their defaults. If the file cannot be loaded as a JSON object, `pi-open-tui` falls back to defaults, shows a warning, and does not save over the file until it has been fixed and reloaded. A leading byte order mark is accepted, and an empty or whitespace-only file counts as no overrides.
 - **Applying edits**: Manual edits to `open-tui.json` take effect after `/reload` or in a new session.
 - **Write errors**: If saving from `/open-tui` fails, your changes still apply to the current session, and a warning prompts you to check directory permissions and disk space.
 
@@ -136,7 +136,7 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 配置文件位于 Pi 的 agent 目录下：默认为 `~/.pi/agent/open-tui.json`；如果设置了环境变量 `PI_CODING_AGENT_DIR`，则读取 `<PI_CODING_AGENT_DIR>/open-tui.json`。文件不存在且目录可写时，扩展会自动按默认配置生成。
 
 - **按需覆盖**：只需填写想修改的字段，其余未写字段自动沿用[默认值](#default-json)。
-- **字段校验**：布尔项必须写 JSON 布尔值（`true` / `false`），不能写成 `"false"` 这样的字符串。已知字段的非法值会回退为默认值；若文件无法读取或 JSON 格式有误，扩展会弹出警告并回退到默认配置，且在文件修复并重新加载之前不会覆盖它。文件开头的字节顺序标记（BOM）会被忽略，空文件视为没有任何覆盖项。
+- **字段校验**：布尔项必须写 JSON 布尔值（`true` / `false`），不能写成 `"false"` 这样的字符串。已知字段的非法值会回退为默认值。若加载时文件无法读取或无法解析为 JSON 对象，扩展会弹出警告并回退到默认配置，且在文件修复并重新加载之前不会覆盖它。文件开头的字节顺序标记（BOM）会被忽略，空文件或仅含空白字符的文件视为没有任何覆盖项。
 - **生效时机**：手动编辑 `open-tui.json` 后，执行 `/reload` 或新开会话即可生效。
 - **写入失败**：在 `/open-tui` 中修改配置时如果写入磁盘失败，新设置仍会在当前会话生效，同时界面会提示检查目录权限和磁盘空间。
 

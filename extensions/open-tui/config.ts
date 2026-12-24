@@ -1,5 +1,7 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import {
+	accessSync, chmodSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { IconMode } from "./icons.ts";
 
@@ -182,33 +184,32 @@ function deepMerge<T>(base: T, override: unknown): T {
 
 export function ensureConfigExists(): void {
 	const path = getConfigPath();
-	if (existsSync(path)) return;
 	try {
-		const agentDir = getAgentDir();
-		if (!existsSync(agentDir)) mkdirSync(agentDir, { recursive: true });
-		writeFileSync(path, JSON.stringify(DEFAULT_CONFIG, null, 2) + "\n", "utf8");
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, JSON.stringify(DEFAULT_CONFIG, null, 2) + "\n", { encoding: "utf8", flag: "wx" });
 	} catch {
-		// ponytail: silent fallback — config creation is best-effort
+		// Default creation is best-effort and must never replace an existing file.
 	}
 }
 
-// Set while the running session uses defaults because the file failed to load.
-let loadFailed = false;
+// Protect a repaired file until its settings have been loaded.
+let unreadablePath: string | undefined;
+let tmpSeq = 0;
 
 // Some Windows editors start the file with a byte order mark; an empty file has no overrides.
 function readConfigFile(path: string): unknown {
 	const raw = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
-	return raw.trim() ? JSON.parse(raw) : {};
+	if (!raw.trim()) return {};
+	const parsed: unknown = JSON.parse(raw);
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+		throw new Error("Expected a JSON object");
+	}
+	return parsed;
 }
 
 export function loadConfig(notify?: (msg: string, level: "warning" | "info") => void): OpenTuiConfig {
 	const path = getConfigPath();
-	loadFailed = false;
-	if (!existsSync(path)) {
-		ensureConfigExists();
-		return structuredClone(DEFAULT_CONFIG);
-	}
-
+	if (unreadablePath === path) unreadablePath = undefined;
 	try {
 		const config = deepMerge(DEFAULT_CONFIG, readConfigFile(path));
 		if (typeof config.enabled !== "boolean") {
@@ -245,35 +246,62 @@ export function loadConfig(notify?: (msg: string, level: "warning" | "info") => 
 		config.toolView = normalizeToolView(config.toolView);
 		return config;
 	} catch (err) {
-		loadFailed = true;
-		notify?.(`open-tui config parse error: ${err instanceof Error ? err.message : String(err)}`, "warning");
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+			try {
+				if (!lstatSync(path, { throwIfNoEntry: false })) {
+					ensureConfigExists();
+					return structuredClone(DEFAULT_CONFIG);
+				}
+			} catch { /* Report the original read failure. */ }
+		}
+		unreadablePath = path;
+		notify?.(`open-tui config load error: ${err instanceof Error ? err.message : String(err)}`, "warning");
 		return structuredClone(DEFAULT_CONFIG);
 	}
 }
 
-/** True when saving would replace a file whose settings could not be read. */
-export function isConfigUnreadable(): boolean {
+export function trySaveConfig(config: OpenTuiConfig): "saved" | "unreadable" | "error" {
 	const path = getConfigPath();
-	if (!existsSync(path)) return false;
-	if (loadFailed) return true;
+	let target = path;
+	let mode: number | undefined;
 	try {
-		readConfigFile(path);
-		return false;
+		let stat = lstatSync(path, { throwIfNoEntry: false });
+		if (stat?.isSymbolicLink()) {
+			target = realpathSync(path);
+			stat = statSync(target);
+		}
+		if (stat) {
+			if (unreadablePath === path) return "unreadable";
+			readConfigFile(target);
+			mode = stat.mode & 0o777;
+		}
 	} catch {
-		return true;
+		return "unreadable";
+	}
+
+	let output: string | undefined;
+	try {
+		if (mode === undefined) mkdirSync(dirname(path), { recursive: true });
+		else accessSync(target, constants.W_OK);
+		const contents = JSON.stringify(config, null, 2) + "\n";
+		output = mode === undefined ? path : `${target}.${process.pid}.${++tmpSeq}.tmp`;
+		writeFileSync(output, contents, { flag: "wx", mode: mode ?? 0o600 });
+		if (mode !== undefined) {
+			// Creation applies the process umask even with an explicit mode.
+			if (process.platform !== "win32") chmodSync(output, mode);
+			renameSync(output, target);
+		}
+		if (unreadablePath === path) unreadablePath = undefined;
+		return "saved";
+	} catch (err) {
+		// A failed exclusive open may refer to someone else's file.
+		if (output && (err as NodeJS.ErrnoException).syscall !== "open") {
+			try { unlinkSync(output); } catch { /* best effort */ }
+		}
+		return "error";
 	}
 }
 
 export function saveConfig(config: OpenTuiConfig): boolean {
-	if (isConfigUnreadable()) return false;
-	const path = getConfigPath();
-	try {
-		const agentDir = getAgentDir();
-		if (!existsSync(agentDir)) mkdirSync(agentDir, { recursive: true });
-		writeFileSync(path, JSON.stringify(config, null, 2) + "\n", "utf8");
-		loadFailed = false;
-		return true;
-	} catch {
-		return false;
-	}
+	return trySaveConfig(config) === "saved";
 }

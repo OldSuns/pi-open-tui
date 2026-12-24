@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type OpenTuiConfig, DEFAULT_CONFIG, ensureConfigExists, isConfigUnreadable, loadConfig, saveConfig } from "./config.ts";
+import { type OpenTuiConfig, DEFAULT_CONFIG, loadConfig, trySaveConfig } from "./config.ts";
 import { installCopyButtons, markCopyScope } from "./copy-buttons.ts";
 import { installEditor } from "./editor.ts";
 import { installFooter } from "./footer.ts";
@@ -250,7 +250,6 @@ export default function (pi: ExtensionAPI) {
 		state.lastDoneIn = undefined;
 		invalidateUsageCache();
 
-		ensureConfigExists();
 		config = loadConfig((msg, level) => ctx.ui.notify(msg, level));
 		configLoaded = true;
 		clearPeekLabel(ctx);
@@ -448,11 +447,10 @@ export default function (pi: ExtensionAPI) {
 				|| config.toolView.mode !== newConfig.toolView.mode
 				|| config.icons.mode !== newConfig.icons.mode;
 			const thinkingPeekLinesChanged = config.thinkingPeek.lines !== newConfig.thinkingPeek.lines;
-			// Checked before saving: a write that fails partway leaves a file that no longer parses.
-			const unreadable = isConfigUnreadable();
-			if (!saveConfig(newConfig)) {
+			const result = trySaveConfig(newConfig);
+			if (result !== "saved") {
 				const zh = newConfig.settingsLanguage === "zh";
-				const reason = unreadable
+				const reason = result === "unreadable"
 					? zh
 						? "open-tui.json 无法读取或解析，已保持原样。请修复该文件后执行 /reload。"
 						: "open-tui.json could not be read or parsed, so it was left unchanged. Fix the file, then run /reload."
