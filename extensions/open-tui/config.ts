@@ -192,6 +192,9 @@ export function ensureConfigExists(): void {
 	}
 }
 
+// Set while the running session uses defaults because the file failed to load.
+let loadFailed = false;
+
 // Some Windows editors start the file with a byte order mark; an empty file has no overrides.
 function readConfigFile(path: string): unknown {
 	const raw = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
@@ -200,6 +203,7 @@ function readConfigFile(path: string): unknown {
 
 export function loadConfig(notify?: (msg: string, level: "warning" | "info") => void): OpenTuiConfig {
 	const path = getConfigPath();
+	loadFailed = false;
 	if (!existsSync(path)) {
 		ensureConfigExists();
 		return structuredClone(DEFAULT_CONFIG);
@@ -241,12 +245,27 @@ export function loadConfig(notify?: (msg: string, level: "warning" | "info") => 
 		config.toolView = normalizeToolView(config.toolView);
 		return config;
 	} catch (err) {
+		loadFailed = true;
 		notify?.(`open-tui config parse error: ${err instanceof Error ? err.message : String(err)}`, "warning");
 		return structuredClone(DEFAULT_CONFIG);
 	}
 }
 
+/** True when saving would replace a file whose settings could not be read. */
+export function isConfigUnreadable(): boolean {
+	const path = getConfigPath();
+	if (!existsSync(path)) return false;
+	if (loadFailed) return true;
+	try {
+		readConfigFile(path);
+		return false;
+	} catch {
+		return true;
+	}
+}
+
 export function saveConfig(config: OpenTuiConfig): boolean {
+	if (isConfigUnreadable()) return false;
 	const path = getConfigPath();
 	try {
 		const agentDir = getAgentDir();

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { createEventBus, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
@@ -390,6 +390,36 @@ test("loads a configuration file that starts with a byte order mark or is empty"
 	assert.deepEqual(warnings, []);
 });
 
+test("does not save over a configuration file that could not be loaded", (t) => {
+	const agentDir = temporaryDirectory(t, "open-tui-broken-");
+	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const path = join(agentDir, "open-tui.json");
+	const broken = '{"header": false,}';
+	const fixed = '{"header": false}';
+
+	// Broken at load time: still refused after the file is fixed, until it is loaded again.
+	writeFileSync(path, broken);
+	loadConfig();
+	assert.equal(saveConfig(DEFAULT_CONFIG), false);
+	assert.equal(readFileSync(path, "utf8"), broken);
+	writeFileSync(path, fixed);
+	assert.equal(saveConfig(DEFAULT_CONFIG), false);
+	assert.equal(readFileSync(path, "utf8"), fixed);
+	loadConfig();
+	assert.equal(saveConfig(DEFAULT_CONFIG), true);
+
+	// Broken after a good load.
+	writeFileSync(path, broken);
+	assert.equal(saveConfig(DEFAULT_CONFIG), false);
+	assert.equal(readFileSync(path, "utf8"), broken);
+
+	// A deleted file has nothing to protect.
+	loadConfig();
+	rmSync(path);
+	assert.equal(saveConfig(DEFAULT_CONFIG), true);
+});
+
 test("toggles the header without resetting a disabled slot and warns when persistence fails", async (t) => {
 	const agentDir = temporaryDirectory(t, "pi-open-tui-");
 	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
@@ -441,6 +471,12 @@ test("toggles the header without resetting a disabled slot and warns when persis
 	assert.match(notifications[0]?.message ?? "", /apply for this session but could not be saved/);
 	assert.equal(typeof headers[0], "function");
 	assert.deepEqual(headers.slice(1), [undefined], "disabling restores Pi's built-in header once");
+
+	rmSync(join(agentDir, "open-tui.json"), { recursive: true });
+	writeFileSync(join(agentDir, "open-tui.json"), "{,");
+	settings.handleInput(" ");
+	assert.match(notifications[1]?.message ?? "", /left unchanged\. Fix the file, then run \/reload/);
+	assert.equal(readFileSync(join(agentDir, "open-tui.json"), "utf8"), "{,");
 });
 
 test("configures the hostname footer segment", async () => {
