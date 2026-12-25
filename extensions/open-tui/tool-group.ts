@@ -1,6 +1,8 @@
 import { UserMessageComponent, type Theme, type ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { Container, truncateToWidth, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
+import { createAssistantFrame, createMessageGroupFrame, type AssistantFrame, type MessageFrameKind, type MessageGroupFrame } from "./assistant-frame.ts";
 import type { IconGlyphs } from "./icons.ts";
+import type { MessageFrameMode } from "./config.ts";
 import {
 	buildGroupSummary, formatElapsedCompact, isRunning, partitionTranscript, plural, selectLiveWindow, summarizeGroupCounts,
 	type AssistantItemSnapshot, type GroupSummaryParts, type ToolGroupSegment, type ToolItemSnapshot, type TranscriptItemSnapshot,
@@ -158,6 +160,11 @@ function captureTool(node: Tool, inCurrentRun?: boolean, old?: ToolItemSnapshot)
 	return { item: reuse ? Object.assign(old, item) : item, current };
 }
 
+function assistantFrameKind(item: AssistantItemSnapshot, working: boolean): MessageFrameKind {
+	// A message that continues into tools, or ends on an error/truncation/abort, is not the turn's verdict.
+	return item.hasToolCalls || item.hasErrorStop || (item.isStreaming && working) ? "intermediate" : "final";
+}
+
 function assistantReader(node: Fields) {
 	const other = { kind: "other" as const, ref: node };
 	let cached: {
@@ -196,9 +203,9 @@ function assistantReader(node: Fields) {
 		const old = cached?.item;
 		const item: AssistantItemSnapshot = old && cached?.hide === hide && old.hasErrorStop === hasErrorStop
 			&& old.hasVisibleText === hasVisibleText && old.hasVisibleThinking === hasVisibleThinking
-			&& old.hasHiddenThinking === hasHiddenThinking && old.isStreaming === isStreaming ? old : {
+			&& old.hasHiddenThinking === hasHiddenThinking && old.isStreaming === isStreaming && old.hasToolCalls === hasCalls ? old : {
 				kind: "assistant", ref: node, hasVisibleText, hasVisibleThinking, hasHiddenThinking, isStreaming, hasErrorStop,
-				hasGlobalVisibleThinking: !hide && hasVisibleThinking,
+				hasToolCalls: hasCalls, hasGlobalVisibleThinking: !hide && hasVisibleThinking,
 			};
 		cached = { raw, content, length: content.length, slots: node.markdownSlots, stop, hide, overridden, item };
 		return item;
@@ -341,6 +348,8 @@ interface GroupingOptions {
 	isEnabled(): boolean;
 	isAgentWorking(): boolean;
 	getToolsExpanded(): boolean;
+	isMessageFrameEnabled?(): boolean;
+	getMessageFrameMode?(): MessageFrameMode;
 }
 
 // Timing belongs to the first tool. A split or merge must use the span of the current tools.
@@ -394,6 +403,8 @@ export function installToolGrouping(options: GroupingOptions) {
 	let attached: Chat | undefined, restore: (() => void) | undefined;
 	let expandedGroups = new WeakSet<object>(), expandedMembers = new WeakSet<object>();
 	let cards = new WeakMap<object, ReturnType<typeof createCard>>();
+	let frames = new WeakMap<object, AssistantFrame>();
+	let groups = new WeakMap<object, MessageGroupFrame>();
 	let currentRun: Set<string> | undefined;
 	let priorComponents: WeakSet<object> | undefined;
 	let timer: ReturnType<typeof setInterval> | undefined;
@@ -488,9 +499,79 @@ export function installToolGrouping(options: GroupingOptions) {
 		if (!expanded) expandedMembers = new WeakSet();
 		const next: Component[] = [];
 		let live = false;
+		const framing = options.isMessageFrameEnabled?.() === true;
+		const frameMode = framing ? options.getMessageFrameMode?.() ?? "each" : undefined;
+		const byRef = new Map<object, TranscriptItemSnapshot>();
+		if (framing) for (const item of items) byRef.set(item.ref, item);
+		let groupKey: object | undefined;
+		let groupChildren: Component[] = [];
+		const flushGroup = () => {
+			if (!groupKey) return;
+			let group = groups.get(groupKey);
+			if (!group) {
+				group = createMessageGroupFrame(() => theme);
+				groups.set(groupKey, group);
+			}
+			group.update(groupChildren);
+			next.push(group);
+			groupKey = undefined;
+			groupChildren = [];
+		};
 		for (const segment of segments) {
 			if (segment.kind === "passthrough") {
-				next.push(segment.ref as Component);
+				const ref = segment.ref as Component;
+				const item = framing ? byRef.get(segment.ref) : undefined;
+				if (item?.kind === "assistant") {
+					const kind = assistantFrameKind(item, working);
+					if (frameMode === "group") {
+						if (kind === "intermediate") {
+							if (!groupKey) groupKey = segment.ref;
+							groupChildren.push(ref);
+							continue;
+						}
+						flushGroup();
+						if (kind === "final") {
+							let frame = frames.get(segment.ref);
+							if (!frame) {
+								frame = createAssistantFrame(ref, () => theme);
+								frames.set(segment.ref, frame);
+							}
+							frame.update("final");
+							next.push(frame);
+							continue;
+						}
+						next.push(ref);
+						continue;
+					}
+					if (frameMode === "final-only") {
+						if (kind === "final") {
+							let frame = frames.get(segment.ref);
+							if (!frame) {
+								frame = createAssistantFrame(ref, () => theme);
+								frames.set(segment.ref, frame);
+							}
+							frame.update("final");
+							next.push(frame);
+							continue;
+						}
+						next.push(ref);
+						continue;
+					}
+					let frame = frames.get(segment.ref);
+					if (!frame) {
+						frame = createAssistantFrame(ref, () => theme);
+						frames.set(segment.ref, frame);
+					}
+					frame.update(kind);
+					next.push(frame);
+					continue;
+				}
+				if (frameMode === "group" && groupKey && item?.kind === "tool" && !item.hasImages) {
+					groupChildren.push(ref);
+					continue;
+				}
+				flushGroup();
+				next.push(ref);
 				continue;
 			}
 			live ||= !segment.settled;
@@ -500,12 +581,19 @@ export function installToolGrouping(options: GroupingOptions) {
 				card = createCard(segment);
 				cards.set(segment.key, card);
 			}
-			next.push(card);
+			const segmentComponents: Component[] = [card];
 			if (segment.state === "expanded") for (const member of segment.members) {
 				expandedMembers.add(member);
-				next.push(member as Component);
+				segmentComponents.push(member as Component);
+			}
+			if (frameMode === "group") {
+				if (!groupKey) groupKey = segment.key;
+				groupChildren.push(...segmentComponents);
+			} else {
+				next.push(...segmentComponents);
 			}
 		}
+		flushGroup();
 		shadow.children = next;
 		frame = { epoch, working, expanded, live };
 		return live;
@@ -577,6 +665,8 @@ export function installToolGrouping(options: GroupingOptions) {
 		expandedGroups = new WeakSet();
 		expandedMembers = new WeakSet();
 		cards = new WeakMap();
+		frames = new WeakMap();
+		groups = new Map();
 		readers = new WeakMap();
 		currentRun = undefined;
 		priorComponents = undefined;
