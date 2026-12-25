@@ -50,7 +50,8 @@ A few behaviors worth noting:
 | `toolView.mode` | `"native"` | `"native"`, `"compact"`, or `"minimal"` — applied when Pi creates each tool row; `"minimal"` additionally folds consecutive intermediate tool calls (and hidden thinking placeholders) between visible assistant replies |
 | `toolView.extensionTools` | `false` | Extends compact and minimal modes to extension, MCP, and built-in replacement tools |
 | `toolView.exclude` | `[]` | Exact tool names (including built-ins) that always keep native rendering *(JSON-only)* |
-| `messageFrame.enabled` | `false` | Minimal mode only: frames each assistant message with rounded corners, muted (`borderMuted`) while its text continues into tool calls and green (`success`) for the reply that ends the turn |
+| `messageFrame.enabled` | `false` | Minimal mode only: rounds assistant messages into frames. Muted (`borderMuted`) marks text that continues into tool calls, green (`success`) the reply that ends the turn |
+| `messageFrame.mode` | `"each"` | `"each"` frames every assistant message, `"group"` puts all intermediate work of a run into one muted box and frames only the final reply in green, `"final-only"` frames just the final reply |
 
 For example, the snippet below enables compact mode for all tools except `edit` and `subagent_wait`:
 
@@ -176,7 +177,8 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 | `toolView.mode` | `"native"` | `"native"`、`"compact"` 或 `"minimal"`（界面显示为原生 / 精简 / 极简），在 Pi 创建每条工具行时决定渲染方式；`"minimal"` 额外将可见助手正文之间的连续工具调用与隐藏思考占位折叠为单行摘要 |
 | `toolView.extensionTools` | `false` | 精简与极简模式下同时收纳扩展、MCP 以及同名替换内置工具的扩展 |
 | `toolView.exclude` | `[]` | 始终保持原生渲染的精确工具名列表，支持包含内置工具*（仅支持 JSON 配置）* |
-| `messageFrame.enabled` | `false` | 仅极简模式生效：为每条助手消息套圆角外框；正文后面还要继续调用工具的中间叙述用灰色边框（`borderMuted`），结束本轮任务的结论用绿色边框（`success`） |
+| `messageFrame.enabled` | `false` | 仅极简模式生效：为助手消息套圆角外框；正文后面还要继续调用工具的中间叙述用灰色边框（`borderMuted`），结束本轮任务的结论用绿色边框（`success`） |
+| `messageFrame.mode` | `"each"` | `"each"` 每条消息各一个框；`"group"` 把所有中间输出合并进一个大灰框，只给最终结论套绿框；`"final-only"` 只框最终结论，中间输出不处理 |
 
 例如，下面的配置会为所有工具启用精简视图，但让 `edit` 和 `subagent_wait` 保持原生卡片：
 

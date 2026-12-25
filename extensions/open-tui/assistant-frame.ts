@@ -43,7 +43,7 @@ export function createAssistantFrame(child: Component, getTheme: () => Theme): A
 		},
 		handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
 			if (!framed) return child.handleMouse?.(event);
-			if (event.y < 1 || event.y > bodyHeight || event.x < 2) return undefined;
+			if (event.y < 1 || event.y > bodyHeight || event.x < 2 || event.x >= 2 + innerWidth) return undefined;
 			return child.handleMouse?.({ ...event, x: event.x - 2, y: event.y - 1, width: innerWidth, height: bodyHeight });
 		},
 		render(width) {
@@ -81,6 +81,113 @@ export function createAssistantFrame(child: Component, getTheme: () => Theme): A
 			];
 			cache = { width, kind, colors: theme.colors, source, lines: rendered };
 			return rendered;
+		},
+	};
+}
+
+export interface MessageGroupFrame extends Component {
+	update(children: Component[]): void;
+	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined;
+	render(width: number): readonly string[];
+}
+
+interface LineOwner {
+	child: Component;
+	y: number;
+	height: number;
+}
+
+// One box around a turn's intermediate work; children keep their own clicks through forwarded offsets.
+export function createMessageGroupFrame(getTheme: () => Theme): MessageGroupFrame {
+	let children: Component[] = [];
+	let framed = false, innerWidth = 0;
+	let owners: LineOwner[] = [];
+	let cache: {
+		width: number; colors: Theme["colors"]; sources: readonly (readonly string[])[]; lines: string[];
+	} | undefined;
+
+	function renderChildren(width: number) {
+		const sources = children.map((child) => child.render(width));
+		const lines: string[] = [];
+		const map: LineOwner[] = [];
+		for (let i = 0; i < children.length; i++) {
+			const source = sources[i];
+			for (let y = 0; y < source.length; y++) {
+				lines.push(source[y]);
+				map.push({ child: children[i], y, height: source.length });
+			}
+		}
+		return { sources, lines, map };
+	}
+
+	function unframed(width: number) {
+		const rendered = children.length === 0 ? { sources: [], lines: [], map: [] } : renderChildren(width);
+		framed = false;
+		cache = undefined;
+		owners = rendered.map;
+		return rendered.lines;
+	}
+
+	return {
+		invalidate() {
+			cache = undefined;
+			for (const child of children) child.invalidate?.();
+		},
+		update(next) {
+			children = next;
+		},
+		handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+			const row = framed ? event.y - 1 : event.y;
+			if (row < 0 || row >= owners.length) return undefined;
+			if (framed && (event.x < 2 || event.x >= 2 + innerWidth)) return undefined;
+			const owner = owners[row];
+			return owner.child.handleMouse?.({
+				...event,
+				x: framed ? event.x - 2 : event.x,
+				y: owner.y,
+				width: framed ? innerWidth : event.width,
+				height: owner.height,
+			});
+		},
+		render(width) {
+			if (children.length === 0) {
+				framed = false;
+				owners = [];
+				cache = undefined;
+				return [];
+			}
+			const inner = width - 4;
+			if (inner < 4) return unframed(width);
+			const rendered = renderChildren(inner);
+			if (rendered.lines.some((line) => IMAGE_SEQUENCE.test(line))) return unframed(width);
+			let start = 0, carried = "";
+			while (start < rendered.lines.length) {
+				const marker = OSC133_PREFIX.exec(rendered.lines[start])?.[0] ?? "";
+				if (rendered.lines[start].slice(marker.length).trim() !== "") break;
+				carried += marker;
+				start++;
+			}
+			if (start === rendered.lines.length) return unframed(width);
+			const lines = start === 0 ? rendered.lines : [carried + rendered.lines[start], ...rendered.lines.slice(start + 1)];
+			framed = true;
+			innerWidth = inner;
+			owners = rendered.map.slice(start);
+			const theme = getTheme();
+			if (cache && cache.width === width && cache.colors === theme.colors
+				&& cache.sources.length === rendered.sources.length
+				&& cache.sources.every((source, i) => source === rendered.sources[i])) return cache.lines;
+			const paint = (text: string) => theme.fg(FRAME_COLORS.intermediate, text);
+			const side = paint("│");
+			const output = [
+				paint(`╭${"─".repeat(width - 2)}╮`),
+				...lines.map((line) => {
+					const prefix = OSC133_PREFIX.exec(line)?.[0] ?? "";
+					return `${prefix}${side} ${padRight(line.slice(prefix.length), inner)} ${side}`;
+				}),
+				paint(`╰${"─".repeat(width - 2)}╯`),
+			];
+			cache = { width, colors: theme.colors, sources: rendered.sources, lines: output };
+			return output;
 		},
 	};
 }

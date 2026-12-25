@@ -14,7 +14,7 @@ import {
 	truncateToWidth,
 	visibleWidth,
 } from "@earendil-works/pi-tui";
-import { CURSOR_STYLES, TOOL_VIEW_MODES, type IconMode, type OpenTuiConfig, type SettingsLanguage, type ThinkingPeekLines } from "./config.ts";
+import { CURSOR_STYLES, MESSAGE_FRAME_MODES, TOOL_VIEW_MODES, type IconMode, type OpenTuiConfig, type SettingsLanguage, type ThinkingPeekLines } from "./config.ts";
 
 interface SettingItem {
 	id: string;
@@ -63,6 +63,7 @@ const COPY = {
 			toolView: "Tool style",
 			extensionTools: "Extension & MCP tools",
 			messageFrame: "Assistant frames",
+			messageFrameMode: "Frame scope",
 			language: "Settings language",
 			cursorStyle: "Cursor style",
 			iconMode: "Icon mode",
@@ -96,6 +97,7 @@ const COPY = {
 			off: "Off",
 			thinkingPeek: { off: "Off", one: "1 line", two: "2 lines" },
 			toolView: { native: "Native", compact: "Compact", minimal: "Minimal" },
+			messageFrameMode: { each: "One box each", group: "One box for all", "final-only": "Final reply only" },
 			languages: { en: "English", zh: "简体中文" },
 			cursorStyles: { block: "Block", bar: "Bar", barBlink: "Bar (blink)", underline: "Underline", underlineBlink: "Underline (blink)" },
 			icons: { auto: "Auto", nerd: "Nerd", unicode: "Unicode", ascii: "ASCII" },
@@ -128,6 +130,7 @@ const COPY = {
 			toolView: "工具显示样式",
 			extensionTools: "包含扩展与 MCP 工具",
 			messageFrame: "助手消息外框",
+			messageFrameMode: "外框样式",
 			language: "界面语言",
 			cursorStyle: "光标样式",
 			iconMode: "图标模式",
@@ -161,6 +164,7 @@ const COPY = {
 			off: "关闭",
 			thinkingPeek: { off: "关闭", one: "单行", two: "双行" },
 			toolView: { native: "原生", compact: "精简", minimal: "极简" },
+			messageFrameMode: { each: "每条一个框", group: "中间合并一个框", "final-only": "只框最终结论" },
 			languages: { en: "English", zh: "简体中文" },
 			cursorStyles: { block: "方块", bar: "竖线", barBlink: "闪烁竖线", underline: "下划线", underlineBlink: "闪烁下划线" },
 			icons: { auto: "自动", nerd: "Nerd", unicode: "Unicode", ascii: "ASCII" },
@@ -246,6 +250,9 @@ function buildFeaturesItems(config: OpenTuiConfig, copy: SettingsCopy): SettingG
 				] : []),
 				...(config.toolView.mode === "minimal" ? [
 					{ id: "messageFrame", label: `  ${copy.labels.messageFrame}`, currentValue: flag(config.messageFrame.enabled) },
+					...(config.messageFrame.enabled ? [
+						{ id: "messageFrameMode", label: `    ${copy.labels.messageFrameMode}`, currentValue: copy.values.messageFrameMode[config.messageFrame.mode] },
+					] : []),
 				] : []),
 			],
 		},
@@ -378,6 +385,11 @@ function handleSettingChange(
 		}
 		if (itemId === "messageFrame") {
 			return { ...config, messageFrame: { ...config.messageFrame, enabled: !config.messageFrame.enabled } };
+		}
+		if (itemId === "messageFrameMode") {
+			const currentIdx = MESSAGE_FRAME_MODES.indexOf(config.messageFrame.mode);
+			const mode = MESSAGE_FRAME_MODES[(currentIdx + 1) % MESSAGE_FRAME_MODES.length];
+			return { ...config, messageFrame: { ...config.messageFrame, mode } };
 		}
 	}
 	if (tab === "icons") {

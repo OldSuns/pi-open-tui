@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { AssistantMessageComponent, initTheme, UserMessageComponent, type Theme } from "@earendil-works/pi-coding-agent";
-import { Container, type Component, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { createAssistantFrame } from "../extensions/open-tui/assistant-frame.ts";
+import { AssistantMessageComponent, initTheme, ToolExecutionComponent, UserMessageComponent, type Theme, type ToolRenderers } from "@earendil-works/pi-coding-agent";
+import { Container, Text, type Component, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { createAssistantFrame, createMessageGroupFrame } from "../extensions/open-tui/assistant-frame.ts";
 import { resolveGlyphs } from "../extensions/open-tui/icons.ts";
+import { createCompactRenderers } from "../extensions/open-tui/tool-view.ts";
 import { installToolGrouping } from "../extensions/open-tui/tool-group.ts";
 import { stripAnsi, visibleWidth } from "../extensions/open-tui/utils.ts";
 import { mouseEvent } from "./fixtures/test-helpers.ts";
@@ -45,7 +46,7 @@ function boxRanges(plain: readonly string[]) {
 	return ranges;
 }
 
-function makeChat(t: TestContext, options: { working?: () => boolean; framing?: () => boolean } = {}) {
+function makeChat(t: TestContext, options: { working?: () => boolean; framing?: () => boolean; mode?: "each" | "group" | "final-only" } = {}) {
 	const chat = new Container();
 	const document = new Container();
 	document.addChild(new Container()); // Header
@@ -62,9 +63,21 @@ function makeChat(t: TestContext, options: { working?: () => boolean; framing?: 
 		isAgentWorking: () => options.working?.() ?? false,
 		getToolsExpanded: () => false,
 		isMessageFrameEnabled: options.framing ?? (() => true),
+		getMessageFrameMode: () => options.mode ?? "each",
 	});
 	t.after(grouping.cleanup);
-	return { chat, rendering: (width = 60) => chat.render(width) };
+	return { tui, chat, rendering: (width = 60) => chat.render(width) };
+}
+
+function makeTool(tui: TUI, id: string, name = "read"): ToolExecutionComponent {
+	const native: ToolRenderers = {
+		renderCall: () => new Text(`NATIVE:${name}`, 0, 0),
+		renderResult: () => new Text(`NATIVE-RESULT:${name}`, 0, 0),
+	};
+	const renderers = createCompactRenderers(name, native, () => resolveGlyphs("unicode"));
+	const tool = new ToolExecutionComponent(name, id, { path: "a.ts" }, { showImages: false, outputPad: 1 }, renderers, tui, "/repo");
+	tool.updateResult({ content: [{ type: "text", text: "ok" }], isError: false } as never);
+	return tool;
 }
 
 test("assistant frame draws a rounded border around the child at the reduced width", () => {
@@ -225,6 +238,128 @@ test("a streaming reply stays muted until it settles without tool calls", (t) =>
 	working = false;
 	reply.updateContent(message, false);
 	assert.ok(borderOf().startsWith(`${SUCCESS}╭`));
+});
+
+test("group mode boxes all intermediate messages together and frames the final reply green", (t) => {
+	const { chat, rendering } = makeChat(t, { mode: "group" });
+	chat.addChild(makeAssistant([
+		{ type: "text", text: "Root cause is A." },
+		{ type: "toolCall", id: "call-1", name: "read", arguments: { path: "a.ts" } },
+	] as Message["content"]));
+	chat.addChild(makeAssistant([
+		{ type: "text", text: "Actually B." },
+		{ type: "toolCall", id: "call-2", name: "read", arguments: { path: "b.ts" } },
+	] as Message["content"]));
+	chat.addChild(makeAssistant([{ type: "text", text: "Final answer." }]));
+	const raw = rendering();
+	const plain = raw.map(stripAnsi);
+	const boxes = boxRanges(plain);
+	assert.equal(boxes.length, 2);
+	assert.ok(raw[boxes[0].start].startsWith(`${MUTED}╭`));
+	assert.ok(raw[boxes[1].start].startsWith(`${SUCCESS}╭`));
+	const first = plain.findIndex((line) => line.includes("Root cause is A."));
+	const second = plain.findIndex((line) => line.includes("Actually B."));
+	assert.ok(first > boxes[0].start && first < boxes[0].end);
+	assert.ok(second > boxes[0].start && second < boxes[0].end);
+	assert.equal(boxes[0].end, boxes[1].start - 1);
+	assert.ok(plain.findIndex((line) => line.includes("Final answer.")) > boxes[1].start);
+});
+
+test("final-only mode frames only the settled reply", (t) => {
+	const { chat, rendering } = makeChat(t, { mode: "final-only" });
+	chat.addChild(makeAssistant([
+		{ type: "text", text: "Root cause is A." },
+		{ type: "toolCall", id: "call-1", name: "read", arguments: { path: "a.ts" } },
+	] as Message["content"]));
+	chat.addChild(makeAssistant([{ type: "text", text: "Final answer." }]));
+	const raw = rendering();
+	const plain = raw.map(stripAnsi);
+	const boxes = boxRanges(plain);
+	assert.equal(boxes.length, 1);
+	assert.ok(raw[boxes[0].start].startsWith(`${SUCCESS}╭`));
+	assert.ok(plain.findIndex((line) => line.includes("Root cause is A.")) < boxes[0].start);
+});
+
+test("group frame forwards clicks to the child line under the cursor", () => {
+	const events: TuiMouseEvent[] = [];
+	const make = (name: string): Component => ({
+		render: () => [name, `${name}-tail`],
+		invalidate() {},
+		handleMouse: (event) => {
+			events.push(event);
+			return { handled: true };
+		},
+	});
+	const frame = createMessageGroupFrame(() => ansiTheme());
+	frame.update([make("one"), make("two")]);
+	const lines = frame.render(20).map(stripAnsi);
+	assert.equal(lines[0], `╭${"─".repeat(18)}╮`);
+	assert.equal(lines[5], `╰${"─".repeat(18)}╯`);
+	assert.equal(lines[2], `│ ${"one-tail".padEnd(16)} │`);
+	assert.deepEqual(frame.handleMouse(mouseEvent("click", 3, 4)), { handled: true });
+	assert.equal(events.length, 1);
+	assert.equal(events[0].x, 1);
+	assert.equal(events[0].y, 1);
+	assert.equal(events[0].width, 16);
+	assert.equal(events[0].height, 2);
+});
+
+test("group mode frames a run that starts with tools and keeps tools inside the box", (t) => {
+	const { tui, chat, rendering } = makeChat(t, { mode: "group" });
+	chat.addChild(makeAssistant([
+		{ type: "toolCall", id: "call-1", name: "read", arguments: { path: "a.ts" } },
+	] as Message["content"]));
+	chat.addChild(makeTool(tui, "call-1", "read"));
+	chat.addChild(makeAssistant([{ type: "text", text: "Final answer." }]));
+	const raw = rendering();
+	const plain = raw.map(stripAnsi);
+	const boxes = boxRanges(plain);
+	assert.equal(boxes.length, 2);
+	assert.ok(raw[boxes[0].start].startsWith(`${MUTED}╭`));
+	assert.ok(raw[boxes[1].start].startsWith(`${SUCCESS}╭`));
+	const toolRow = plain.findIndex((line) => line.includes("Read 1 file") || line.includes("read"));
+	assert.ok(toolRow > boxes[0].start && toolRow < boxes[0].end, plain.join("\n"));
+});
+
+test("group mode splits boxes around an inline image tool", (t) => {
+	const { tui, chat, rendering } = makeChat(t, { mode: "group" });
+	chat.addChild(makeAssistant([
+		{ type: "text", text: "Before image." },
+		{ type: "toolCall", id: "call-1", name: "read", arguments: { path: "a.ts" } },
+	] as Message["content"]));
+	const imageTool = makeTool(tui, "call-1");
+	imageTool.updateResult({ content: [{ type: "image", data: "AAAA", mimeType: "image/png" }], isError: false } as never);
+	chat.addChild(imageTool);
+	chat.addChild(makeAssistant([
+		{ type: "text", text: "After image." },
+		{ type: "toolCall", id: "call-2", name: "read", arguments: { path: "b.ts" } },
+	] as Message["content"]));
+	chat.addChild(makeTool(tui, "call-2"));
+	chat.addChild(makeAssistant([{ type: "text", text: "Final answer." }]));
+	const raw = rendering();
+	const plain = raw.map(stripAnsi);
+	const boxes = boxRanges(plain);
+	assert.equal(boxes.length, 3);
+	assert.ok(raw[boxes[0].start].startsWith(`${MUTED}╭`));
+	assert.ok(raw[boxes[1].start].startsWith(`${MUTED}╭`));
+	assert.ok(raw[boxes[2].start].startsWith(`${SUCCESS}╭`));
+	assert.ok(plain.findIndex((line) => line.includes("Before image.")) < boxes[0].end);
+	assert.ok(plain.findIndex((line) => line.includes("After image.")) > boxes[1].start);
+});
+
+test("frames do not forward clicks from the right border", (t) => {
+	const { tui, chat, rendering } = makeChat(t, { mode: "group" });
+	chat.addChild(makeAssistant([
+		{ type: "text", text: "Root cause is A." },
+		{ type: "toolCall", id: "call-1", name: "read", arguments: { path: "a.ts" } },
+	] as Message["content"]));
+	chat.addChild(makeTool(tui, "call-1", "read"));
+	chat.addChild(makeAssistant([{ type: "text", text: "Final answer." }]));
+	const plain = rendering().map(stripAnsi);
+	const toolRow = plain.findIndex((line) => line.includes("Read 1 file"));
+	assert.ok(toolRow > 0);
+	assert.equal(chat.handleMouse(mouseEvent("click", 59, toolRow)), undefined);
+	assert.equal(chat.handleMouse(mouseEvent("click", 0, toolRow)), undefined);
 });
 
 test("error, truncated and aborted endings keep the muted frame", (t) => {

@@ -161,6 +161,7 @@ export default function (pi: ExtensionAPI) {
 				isAgentWorking: () => state.workingSince !== undefined,
 				getToolsExpanded: () => lastCtx?.ui.getToolsExpanded() ?? false,
 				isMessageFrameEnabled: () => config.messageFrame.enabled,
+				getMessageFrameMode: () => config.messageFrame.mode,
 			});
 			active = true;
 			if (requestFooterRender) footerSegments.activate();
@@ -447,7 +448,8 @@ export default function (pi: ExtensionAPI) {
 			const toolGroupingChanged = config.enabled !== newConfig.enabled
 				|| config.toolView.mode !== newConfig.toolView.mode
 				|| config.icons.mode !== newConfig.icons.mode
-				|| config.messageFrame.enabled !== newConfig.messageFrame.enabled;
+				|| config.messageFrame.enabled !== newConfig.messageFrame.enabled
+				|| config.messageFrame.mode !== newConfig.messageFrame.mode;
 			const thinkingPeekLinesChanged = config.thinkingPeek.lines !== newConfig.thinkingPeek.lines;
 			const result = trySaveConfig(newConfig);
 			if (result !== "saved") {

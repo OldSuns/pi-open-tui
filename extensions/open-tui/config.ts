@@ -60,9 +60,14 @@ export interface ToolViewConfig {
 	exclude: string[];
 }
 
+export type MessageFrameMode = "each" | "group" | "final-only";
+export const MESSAGE_FRAME_MODES: MessageFrameMode[] = ["each", "group", "final-only"];
+
 export interface MessageFrameConfig {
-	/** Frame assistant messages: muted while narration continues into tool work, accent for the reply that ends the turn. */
+	/** Frame assistant messages: muted while narration continues into tool work, green for the reply that ends the turn. */
 	enabled: boolean;
+	/** each frames every message, group combines intermediate work into one box, final-only frames just the reply. */
+	mode: MessageFrameMode;
 }
 
 export interface OpenTuiConfig {
@@ -134,6 +139,7 @@ export const DEFAULT_CONFIG: OpenTuiConfig = {
 	},
 	messageFrame: {
 		enabled: false,
+		mode: "each",
 	},
 };
 
@@ -160,6 +166,14 @@ function normalizeToolView(value: unknown): ToolViewConfig {
 const ICON_MODES: IconMode[] = ["auto", "nerd", "unicode", "ascii"];
 
 // Non-boolean flags (e.g. "false" strings) fall back to defaults instead of reading as truthy.
+function normalizeMessageFrame(value: unknown): MessageFrameConfig {
+	const source = typeof value === "object" && value !== null && !Array.isArray(value) ? value as Partial<MessageFrameConfig> : {};
+	return {
+		enabled: typeof source.enabled === "boolean" ? source.enabled : DEFAULT_CONFIG.messageFrame.enabled,
+		mode: MESSAGE_FRAME_MODES.includes(source.mode as MessageFrameMode) ? source.mode as MessageFrameMode : DEFAULT_CONFIG.messageFrame.mode,
+	};
+}
+
 function normalizeFlags<T extends object>(value: unknown, defaults: T): T {
 	const source = typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 	const result: Record<string, unknown> = { ...source };
@@ -266,7 +280,7 @@ export function loadConfig(notify?: (msg: string, level: "warning" | "info") => 
 				config.thinkingPeek.lines = normalizeThinkingPeekLines(config.thinkingPeek.lines);
 			}
 			config.toolView = normalizeToolView(config.toolView);
-			config.messageFrame = normalizeFlags(config.messageFrame, DEFAULT_CONFIG.messageFrame);
+			config.messageFrame = normalizeMessageFrame(config.messageFrame);
 			return config;
 		} catch (err) {
 			if ((err as NodeJS.ErrnoException).code === "ENOENT") {

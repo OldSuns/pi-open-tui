@@ -752,7 +752,7 @@ test("normalizes invalid settings values", (t) => {
 		copyButtons: "no",
 		thinkingPeek: { lines: 9 },
 		toolView: { mode: "hidden", extensionTools: "yes", exclude: ["keep", 1, null] },
-		messageFrame: { enabled: "yes" },
+		messageFrame: { enabled: "yes", mode: "split" },
 		footerSegments: { extensionStatusesInMainRow: "yes" },
 		fullscreen: { wheelScrollLines: 10 },
 	}), "utf8");
@@ -765,7 +765,7 @@ test("normalizes invalid settings values", (t) => {
 	assert.equal(loaded.copyButtons, true);
 	assert.equal(loaded.thinkingPeek.lines, 1);
 	assert.deepEqual(loaded.toolView, { mode: "native", extensionTools: false, exclude: ["keep"] });
-	assert.deepEqual(loaded.messageFrame, { enabled: false });
+	assert.deepEqual(loaded.messageFrame, { enabled: false, mode: "each" });
 	assert.equal(loaded.footerSegments.extensionStatusesInMainRow, false);
 	assert.equal("fullscreen" in loaded, true);
 });
