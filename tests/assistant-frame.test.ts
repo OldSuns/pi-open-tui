@@ -11,11 +11,11 @@ import { mouseEvent } from "./fixtures/test-helpers.ts";
 initTheme();
 
 const MUTED = "\x1b[90m";
-const ACCENT = "\x1b[95m";
+const SUCCESS = "\x1b[32m";
 
 // Every theme token paints a distinguishable SGR code so assertions can tell the border colors apart.
 function ansiTheme(): Theme {
-	const codes: Record<string, string> = { borderMuted: MUTED, borderAccent: ACCENT };
+	const codes: Record<string, string> = { borderMuted: MUTED, success: SUCCESS };
 	return {
 		colors: {},
 		fg: (color: string, text: string) => `${codes[color] ?? ""}${text}\x1b[0m`,
@@ -87,7 +87,7 @@ test("assistant frame draws a rounded border around the child at the reduced wid
 	assert.match(plain[1], /^│ child 16 +│$/);
 	assert.match(plain[2], /^│ second line +│$/);
 	for (const line of plain) assert.equal(visibleWidth(line), 20);
-	assert.ok(lines[0].startsWith(`${ACCENT}╭`) && lines[3].startsWith(`${ACCENT}╰`));
+	assert.ok(lines[0].startsWith(`${SUCCESS}╭`) && lines[3].startsWith(`${SUCCESS}╰`));
 	frame.update("intermediate");
 	const intermediate = frame.render(20);
 	assert.ok(intermediate[0].startsWith(`${MUTED}╭`) && intermediate[3].startsWith(`${MUTED}╰`));
@@ -166,7 +166,24 @@ test("assistant frame keeps OSC 133 markers at line starts and reuses unchanged 
 	assert.notEqual(frame.render(20), first);
 });
 
-test("minimal tool view frames intermediate narration muted and the final reply accented", (t) => {
+test("assistant frame trims Pi's leading spacer and moves the zone start to the first text line", () => {
+	const child: Component = {
+		render: () => ["\x1b]133;A\x07", "first", "last"],
+		invalidate() {},
+	};
+	const frame = createAssistantFrame(child, () => ansiTheme());
+	const lines = frame.render(20).map(stripAnsi);
+	assert.deepEqual(lines, [
+		`╭${"─".repeat(18)}╮`,
+		`│ ${"first".padEnd(16)} │`,
+		`│ ${"last".padEnd(16)} │`,
+		`╰${"─".repeat(18)}╯`,
+	]);
+	const raw = frame.render(20);
+	assert.ok(raw[1].startsWith("\x1b]133;A\x07"));
+});
+
+test("minimal tool view frames intermediate narration muted and the final reply green", (t) => {
 	const { chat, rendering } = makeChat(t);
 	chat.addChild(makeAssistant([
 		{ type: "text", text: "Root cause is A." },
@@ -179,12 +196,14 @@ test("minimal tool view frames intermediate narration muted and the final reply 
 	assert.equal(boxes.length, 2);
 	assert.ok(raw[boxes[0].start].startsWith(`${MUTED}╭`));
 	assert.ok(raw[boxes[0].end].startsWith(`${MUTED}╰`));
-	assert.ok(raw[boxes[1].start].startsWith(`${ACCENT}╭`));
-	assert.ok(raw[boxes[1].end].startsWith(`${ACCENT}╰`));
+	assert.ok(raw[boxes[1].start].startsWith(`${SUCCESS}╭`));
+	assert.ok(raw[boxes[1].end].startsWith(`${SUCCESS}╰`));
 	const muted = plain.findIndex((line) => line.includes("Root cause is A."));
 	const accent = plain.findIndex((line) => line.includes("Not A after all."));
 	assert.ok(muted > boxes[0].start && muted < boxes[0].end);
 	assert.ok(accent > boxes[1].start && accent < boxes[1].end);
+	assert.equal(muted, boxes[0].start + 1);
+	assert.equal(accent, boxes[1].start + 1);
 	for (const line of plain) assert.ok(visibleWidth(line) <= 60);
 });
 
@@ -205,7 +224,7 @@ test("a streaming reply stays muted until it settles without tool calls", (t) =>
 	assert.ok(borderOf().startsWith(`${MUTED}╭`));
 	working = false;
 	reply.updateContent(message, false);
-	assert.ok(borderOf().startsWith(`${ACCENT}╭`));
+	assert.ok(borderOf().startsWith(`${SUCCESS}╭`));
 });
 
 test("error, truncated and aborted endings keep the muted frame", (t) => {
