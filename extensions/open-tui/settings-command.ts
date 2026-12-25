@@ -62,6 +62,7 @@ const COPY = {
 			thinkingPeek: "Thinking peek",
 			toolView: "Tool style",
 			extensionTools: "Extension & MCP tools",
+			messageFrame: "Assistant frames",
 			language: "Settings language",
 			cursorStyle: "Cursor style",
 			iconMode: "Icon mode",
@@ -126,6 +127,7 @@ const COPY = {
 			thinkingPeek: "思考预览",
 			toolView: "工具显示样式",
 			extensionTools: "包含扩展与 MCP 工具",
+			messageFrame: "助手消息外框",
 			language: "界面语言",
 			cursorStyle: "光标样式",
 			iconMode: "图标模式",
@@ -241,6 +243,9 @@ function buildFeaturesItems(config: OpenTuiConfig, copy: SettingsCopy): SettingG
 				{ id: "toolView", label: copy.labels.toolView, currentValue: copy.values.toolView[config.toolView.mode] },
 				...(config.toolView.mode !== "native" ? [
 					{ id: "extensionTools", label: `  ${copy.labels.extensionTools}`, currentValue: flag(config.toolView.extensionTools) },
+				] : []),
+				...(config.toolView.mode === "minimal" ? [
+					{ id: "messageFrame", label: `  ${copy.labels.messageFrame}`, currentValue: flag(config.messageFrame.enabled) },
 				] : []),
 			],
 		},
@@ -370,6 +375,9 @@ function handleSettingChange(
 		}
 		if (itemId === "extensionTools") {
 			return { ...config, toolView: { ...config.toolView, extensionTools: !config.toolView.extensionTools } };
+		}
+		if (itemId === "messageFrame") {
+			return { ...config, messageFrame: { ...config.messageFrame, enabled: !config.messageFrame.enabled } };
 		}
 	}
 	if (tab === "icons") {

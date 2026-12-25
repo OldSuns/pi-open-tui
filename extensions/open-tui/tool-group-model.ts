@@ -35,6 +35,8 @@ export interface AssistantItemSnapshot {
 	ref: object;
 	hasVisibleText: boolean;
 	hasVisibleThinking: boolean;
+	/** The message continues into tool work, so its text is intermediate narration. */
+	hasToolCalls: boolean;
 	/** True when thinking is visible globally (Ctrl+T / default show-thinking), not only via local click. */
 	hasGlobalVisibleThinking?: boolean;
 	hasHiddenThinking: boolean;

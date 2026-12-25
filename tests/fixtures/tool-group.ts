@@ -15,6 +15,6 @@ export function tool(toolName = "read", fields: Partial<ToolItemSnapshot> = {}):
 export function assistant(fields: Partial<AssistantItemSnapshot> = {}): AssistantItemSnapshot {
 	return {
 		kind: "assistant", ref: { id: ++nextId }, hasVisibleText: false, hasVisibleThinking: false,
-		hasHiddenThinking: false, isStreaming: false, hasErrorStop: false, ...fields,
+		hasToolCalls: false, hasHiddenThinking: false, isStreaming: false, hasErrorStop: false, ...fields,
 	};
 }

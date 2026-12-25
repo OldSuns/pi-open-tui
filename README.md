@@ -15,6 +15,7 @@ A cleaner, more informative terminal UI for the [Pi](https://pi.dev) coding agen
 - **Turn telemetry** — end-of-run summary with TPS, TTFT, duration, stalls, token breakdown, and effective cost rate
 - **Thinking peek** — live 1- or 2-line preview of hidden reasoning while the model is thinking
 - **Compact & minimal tool views** — scannable call summaries with syntax-highlighted edit/write previews, an optional minimal mode that folds intermediate activity into one-line summaries between replies, and optional support for extension and MCP tools
+- **Assistant message frames** — optional rounded frames around assistant messages: a muted border while narration continues into tool work, an accent border for the reply that ends the turn
 - **Fullscreen Copy buttons** — one-click `[Copy]` for code blocks, user messages, and input drafts
 - **Interactive settings** — configure everything live in English or Simplified Chinese with `/open-tui`
 
@@ -138,6 +139,7 @@ Tool rendering defaults to **Native**. Switch **General → Messages & tools →
 - **Extension & MCP tools** — Enable **Extension & MCP tools** to include extension and MCP tools (with dedicated search summaries for `@ff-labs/pi-fff`). Add specific tool names to `toolView.exclude` in `open-tui.json` if you want them to stay native.
 - **Minimal mode** — Choose **Minimal** (`toolView.mode: "minimal"`) to fold consecutive intermediate tool calls (and hidden thinking placeholders) between visible assistant replies into a single quiet summary line once settled—e.g. `▸ Worked · 2 reads · 1 search · 1 shell · 1 edit (+12 −3) · 4.2s`. The live tree prioritizes running calls. It fills the remaining slots in the three-call window with the next queued calls, then with completed calls from the end of the transcript. It can show up to 5 concurrent calls. The group shares up to 3 lines of live shell output. Failed or warning calls stay inside the group with error/warning counts on the summary line (and reveal their compact error row when expanded). Click the summary line to expand that group in place into compact rows (including edit/write previews and in-place thinking expansion), or press `Ctrl+O` to expand everything. Inline images, globally visible thinking blocks on folded groups, and excluded tools stay visible in place.
 - **Applies to new rows** — Switching between **Compact** and **Minimal** updates existing compact rows immediately, while rows already rendered in **Native** mode keep their layout until `/reload` or a new session.
+- **Assistant frames** — With **Assistant frames** (`messageFrame.enabled`, minimal mode only) enabled, every assistant message gets a rounded border. A message whose text continues into tool calls stays muted (`borderMuted`) and the reply that ends the turn uses the accent border (`borderAccent`), so an earlier conclusion that later work overturns cannot pass for the final answer. User messages and tool rows stay unframed.
 
 See [tool rendering details](./docs/implementation.md#tool-rendering) for preview limits, extension summaries, and renderer compatibility.
 

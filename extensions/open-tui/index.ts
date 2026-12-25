@@ -160,6 +160,7 @@ export default function (pi: ExtensionAPI) {
 				isEnabled: () => config.enabled && config.toolView.mode === "minimal",
 				isAgentWorking: () => state.workingSince !== undefined,
 				getToolsExpanded: () => lastCtx?.ui.getToolsExpanded() ?? false,
+				isMessageFrameEnabled: () => config.messageFrame.enabled,
 			});
 			active = true;
 			if (requestFooterRender) footerSegments.activate();
@@ -445,7 +446,8 @@ export default function (pi: ExtensionAPI) {
 			const copyButtonsChanged = config.copyButtons !== newConfig.copyButtons;
 			const toolGroupingChanged = config.enabled !== newConfig.enabled
 				|| config.toolView.mode !== newConfig.toolView.mode
-				|| config.icons.mode !== newConfig.icons.mode;
+				|| config.icons.mode !== newConfig.icons.mode
+				|| config.messageFrame.enabled !== newConfig.messageFrame.enabled;
 			const thinkingPeekLinesChanged = config.thinkingPeek.lines !== newConfig.thinkingPeek.lines;
 			const result = trySaveConfig(newConfig);
 			if (result !== "saved") {

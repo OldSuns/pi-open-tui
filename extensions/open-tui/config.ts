@@ -60,6 +60,11 @@ export interface ToolViewConfig {
 	exclude: string[];
 }
 
+export interface MessageFrameConfig {
+	/** Frame assistant messages: muted while narration continues into tool work, accent for the reply that ends the turn. */
+	enabled: boolean;
+}
+
 export interface OpenTuiConfig {
 	enabled: boolean;
 	/** Override Pi's header with the open-tui header. When false, the header slot is left to Pi or another extension. */
@@ -77,6 +82,7 @@ export interface OpenTuiConfig {
 	telemetry: TelemetryConfig;
 	thinkingPeek: ThinkingPeekConfig;
 	toolView: ToolViewConfig;
+	messageFrame: MessageFrameConfig;
 }
 
 export const DEFAULT_CONFIG: OpenTuiConfig = {
@@ -125,6 +131,9 @@ export const DEFAULT_CONFIG: OpenTuiConfig = {
 		mode: "native",
 		extensionTools: false,
 		exclude: [],
+	},
+	messageFrame: {
+		enabled: false,
 	},
 };
 
@@ -257,6 +266,7 @@ export function loadConfig(notify?: (msg: string, level: "warning" | "info") => 
 				config.thinkingPeek.lines = normalizeThinkingPeekLines(config.thinkingPeek.lines);
 			}
 			config.toolView = normalizeToolView(config.toolView);
+			config.messageFrame = normalizeFlags(config.messageFrame, DEFAULT_CONFIG.messageFrame);
 			return config;
 		} catch (err) {
 			if ((err as NodeJS.ErrnoException).code === "ENOENT") {
