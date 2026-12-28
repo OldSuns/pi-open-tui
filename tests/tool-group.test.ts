@@ -587,10 +587,15 @@ test("live minimal groups reserve thinking space without shifting scroll and rel
 		check();
 		chatContainer.addChild(read(tui, "5.ts"));
 		check();
-		chatContainer.addChild(makeAssistant([{ type: "text", text: "Done." }]));
 		working = false;
 		tui.renderNow();
-		assert.match(chatContainer.render(80).map(stripAnsi).at(-1)!, /Done\./);
+		assert.match(chatContainer.render(80).map(stripAnsi).at(-1)!, /▸ Read 5 files/);
+		chatContainer.addChild(makeAssistant([{ type: "text", text: "Done." }]));
+		tui.renderNow();
+		const tail = chatContainer.render(80).map(stripAnsi).slice(-3);
+		assert.match(tail[0]!, /▸ Read 5 files/);
+		assert.equal(tail[1], "");
+		assert.match(tail[2]!, /Done\./);
 	}
 });
 
