@@ -64,6 +64,7 @@ const COPY = {
 			extensionTools: "Extension & MCP tools",
 			language: "Settings language",
 			cursorStyle: "Cursor style",
+			floatingAutocomplete: "Completion popup",
 			iconMode: "Icon mode",
 			cwd: "Working directory",
 			hostname: "Hostname",
@@ -128,6 +129,7 @@ const COPY = {
 			extensionTools: "包含扩展与 MCP 工具",
 			language: "界面语言",
 			cursorStyle: "光标样式",
+			floatingAutocomplete: "悬浮补全",
 			iconMode: "图标模式",
 			cwd: "当前目录",
 			hostname: "主机名",
@@ -226,7 +228,10 @@ function buildGroups(tab: Tab, config: OpenTuiConfig, copy: SettingsCopy): Setti
 		case "icons":
 			return [
 				{ label: copy.sections.icons, items: [{ id: "mode", label: copy.labels.iconMode, currentValue: copy.values.icons[config.icons.mode] }] },
-				{ label: copy.sections.editor, items: [{ id: "cursorStyle", label: copy.labels.cursorStyle, currentValue: copy.values.cursorStyles[config.cursorStyle] }] },
+				{ label: copy.sections.editor, items: [
+					{ id: "cursorStyle", label: copy.labels.cursorStyle, currentValue: copy.values.cursorStyles[config.cursorStyle] },
+					{ id: "floatingAutocomplete", label: copy.labels.floatingAutocomplete, currentValue: flag(config.floatingAutocomplete) },
+				] },
 			];
 		case "segments":
 			return SEGMENT_GROUPS.map(({ section, keys }) => ({
@@ -271,6 +276,7 @@ function handleSettingChange(tab: Tab, itemId: string, config: OpenTuiConfig): O
 		case "icons":
 			if (itemId === "mode") return { ...config, icons: { mode: cycleValue(ICON_MODES, config.icons.mode) } };
 			if (itemId === "cursorStyle") return { ...config, cursorStyle: cycleValue(CURSOR_STYLES, config.cursorStyle) };
+			if (itemId === "floatingAutocomplete") return { ...config, floatingAutocomplete: !config.floatingAutocomplete };
 			return config;
 		case "segments": {
 			const key = itemId as SegmentKey;

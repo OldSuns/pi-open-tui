@@ -7,6 +7,7 @@ import type { Component, Container, EditorComponent, TUI } from "@earendil-works
 import { compositeTuiLine, CURSOR_MARKER, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { CursorStyle } from "./config.ts";
 import { handleCopyMouse, type CopyRegion, type EditorCopySupport } from "./copy-buttons.ts";
+import { installFloatingAutocomplete } from "./floating-autocomplete.ts";
 import { findBottomBorderIndex, isEditorBorderLine, stripAnsi } from "./utils.ts";
 
 function fillLine(content: string, width: number): string {
@@ -220,6 +221,7 @@ function inlineBorder(
 
 interface OpenTuiEditorOptions {
 	cursorStyle?: CursorStyle;
+	floatingAutocomplete?: boolean;
 	inlineFooter?: InlineFooterRenderer;
 	copyButtons?: () => EditorCopySupport | undefined;
 }
@@ -247,6 +249,8 @@ function isFrameableEditor(editor: EditorComponent): editor is FrameableEditor {
 interface EditorDecoration {
 	tui: TUI;
 	editor: FrameableEditor;
+	floating?: ReturnType<typeof installFloatingAutocomplete>;
+	setFloatingAutocomplete(enabled: boolean): void;
 	cursorStyle: CursorStyle;
 	previewHardwareCursor: boolean;
 	inlineFooter: InlineFooterRenderer | undefined;
@@ -305,6 +309,7 @@ function renderWithCursor(decoration: EditorDecoration, width: number): readonly
 }
 
 function renderFrame(decoration: EditorDecoration, width: number): readonly string[] {
+	decoration.floating?.beginRender(width);
 	decoration.framedWidth = undefined;
 	decoration.copyRegion = undefined;
 	if (width < EDITOR_FRAME_HORIZONTAL_CHROME) return renderWithCursor(decoration, width);
@@ -345,8 +350,8 @@ function renderFrame(decoration: EditorDecoration, width: number): readonly stri
 		? inlineBorder(width, "bottom", borderPaint, (budget) => renderInlineLine("bottom", budget), baseLines[bottomIdx], undefined, bottomGaps)
 		: roundedBorder(width, "bottom", borderPaint, baseLines[bottomIdx], undefined, bottomGaps));
 
-	for (let i = bottomIdx + 1; i < baseLines.length; i++) {
-		result.push(baseLines[i]!);
+	if (!decoration.floating?.capture(width, bottomIdx, baseLines)) {
+		for (let i = bottomIdx + 1; i < baseLines.length; i++) result.push(baseLines[i]!);
 	}
 
 	const label = decoration.copySupport?.label();
@@ -398,9 +403,17 @@ export function decorateOpenTuiEditor<T extends FrameableEditor>(
 		baseRender: editor.render.bind(editor),
 		framedWidth: undefined,
 		active: true,
+		setFloatingAutocomplete(enabled) {
+			if (enabled) decoration.floating ??= installFloatingAutocomplete(tui, editor, baseHandleMouse);
+			else {
+				decoration.floating?.cleanup();
+				decoration.floating = undefined;
+			}
+		},
 		cleanup() {
 			if (!decoration.active) return;
 			decoration.active = false;
+			decoration.setFloatingAutocomplete(false);
 			decoration.copySupport?.updateRegion(editor, undefined);
 			decoration.copyRegion = undefined;
 			for (const undo of restore) undo();
@@ -422,6 +435,7 @@ export function decorateOpenTuiEditor<T extends FrameableEditor>(
 		});
 	};
 	DECORATIONS.set(editor, decoration);
+	if (options.floatingAutocomplete) decoration.setFloatingAutocomplete(true);
 	configureCursor(tui, decoration.cursorStyle);
 	patch("embedWorkingStatus", true);
 	patch("setWorkingStatusIndicator", (indicator) => {
@@ -525,6 +539,7 @@ export function installEditor(
 	cursorStyle: CursorStyle = "block",
 	inlineFooter?: InlineFooterRenderer,
 	copyButtons?: () => EditorCopySupport | undefined,
+	floatingAutocomplete = false,
 ) {
 	let activeTui: TUI | undefined;
 	let activeEditor: (FrameableEditor & OpenTuiEditorDecoration) | undefined;
@@ -604,7 +619,7 @@ export function installEditor(
 			// Capabilities alone do not guarantee that the first and bottom rows are replaceable borders.
 			if (bottom > 1 && isEditorBorderLine(lines[0] ?? "") && isEditorBorderLine(lines[bottom] ?? "")) {
 				previousHardwareCursor = tui.getShowHardwareCursor?.();
-				activeEditor = decorateOpenTuiEditor(editor, tui, { cursorStyle: currentCursorStyle, inlineFooter, copyButtons });
+				activeEditor = decorateOpenTuiEditor(editor, tui, { cursorStyle: currentCursorStyle, inlineFooter, copyButtons, floatingAutocomplete });
 			}
 		}
 		mountedRender = editor.render;
@@ -693,6 +708,12 @@ export function installEditor(
 		},
 		resetHiddenThinkingLabelTarget: resetHiddenThinkingTarget,
 		getTui: (): TUI | undefined => activeTui,
+		hasBlockingOverlay: () => activeEditor && DECORATIONS.get(activeEditor)?.floating?.hasBlockingOverlay(),
+		setFloatingAutocomplete(value: boolean): void {
+			floatingAutocomplete = value;
+			if (activeEditor) DECORATIONS.get(activeEditor)?.setFloatingAutocomplete(value);
+			activeTui?.requestRender();
+		},
 		setCursorStyle(nextCursorStyle: CursorStyle): void {
 			currentCursorStyle = nextCursorStyle;
 			activeEditor?.setCursorStyle(nextCursorStyle, previousHardwareCursor);

@@ -41,6 +41,7 @@ export interface EditorCopySupport {
 interface Press {
 	owner: object;
 	region: CopyRegion;
+	screenCol: number;
 	x: number;
 	y: number;
 	onCopy: (text: string, event: TuiMouseEvent) => void;
@@ -96,6 +97,12 @@ interface MarkdownState {
 let renderScope: { owner: MarkdownInternals; state: MarkdownState; active: boolean; frame: boolean; label: boolean } | undefined;
 let press: Press | undefined;
 const regionTargets = new WeakMap<CopyRegion, string>();
+
+/** A popup can cover a message without changing its local Copy region. */
+export function cancelCoveredCopy(row: number, col: number, width: number, height: number): void {
+	if (press && !press.releaseInComponent && press.y >= row && press.y < row + height
+		&& press.screenCol < col + width && press.screenCol + press.region.width > col) press = undefined;
+}
 
 /**
  * Pi calls the transform before consulting its native block cache, so policy changes can invalidate it in this pass.
@@ -172,7 +179,10 @@ export function handleCopyMouse(
 		if (press?.owner === owner) press = undefined;
 		if (event.button !== "left" || event.shift || event.alt || event.ctrl) return undefined;
 		const region = regions.find((r) => event.y === r.row && event.x >= r.col && event.x < r.col + r.width);
-		if (region) press = { owner, region, x: event.screenX, y: event.screenY, onCopy, releaseInComponent };
+		if (region) press = {
+			owner, region, screenCol: event.screenX - event.x + region.col,
+			x: event.screenX, y: event.screenY, onCopy, releaseInComponent,
+		};
 		return undefined;
 	}
 	if (press?.owner !== owner || (event.type !== "drag" && event.type !== "release")) return undefined;
@@ -255,6 +265,7 @@ export function installCopyButtons(options: {
 	getTui: () => TUI | undefined;
 	getTheme: () => Theme;
 	isEnabled: () => boolean;
+	hasBlockingOverlay?: () => boolean | undefined;
 }): { cleanup: () => void; refresh: () => void; editor?: EditorCopySupport } {
 	const markdownProto = Markdown.prototype as unknown as MarkdownInternals & Record<symbol, unknown>;
 	const userProto = UserMessageComponent.prototype as unknown as UserMessageInternals;
@@ -308,7 +319,9 @@ export function installCopyButtons(options: {
 			if (press?.releaseInComponent && raw.release) {
 				// Parent layout changes can move an editor without changing its local Copy region.
 				try {
-					if (!this.hasOverlay()) this.dispatchMouseToLayout(this.createMouseEvent("release", raw.button, raw.x, raw.y));
+					if (!(options.hasBlockingOverlay?.() ?? this.hasOverlay())) {
+						this.dispatchMouseToLayout(this.createMouseEvent("release", raw.button, raw.x, raw.y));
+					}
 				} finally {
 					press = undefined;
 					this.resetTextSelection();

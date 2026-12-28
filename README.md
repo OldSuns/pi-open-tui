@@ -66,6 +66,7 @@ Settings are saved to `open-tui.json` in Pi's agent directory (`~/.pi/agent` by 
 | Tool style | General → Messages & tools | Native |
 | Embed footer in border | General → Footer | Off |
 | Icons & cursor style | Appearance | Auto icons, block cursor |
+| Completion popup | Appearance → Editor | Off |
 | Footer fields & run stats | Footer / Run stats | Individually toggleable |
 
 Switching **Tool style** to **Compact** or **Minimal** reveals **Extension & MCP tools** underneath it; switching back to **Native** hides the child toggle without forgetting its saved value. For the full JSON schema, defaults, and tool exclusions, see the [configuration reference](./docs/configuration.md#english).
@@ -82,6 +83,8 @@ The **header** surfaces your active model, project context, and useful command h
 - **Complete usage accounting** — Footer token and cost totals include assistant replies, tool-reported usage, compaction and branch summaries, and cache warming. The cache-hit percentage reflects the latest assistant response.
 - **Embed footer in border** — Turn on **Embed footer in border** to embed the two main footer rows directly into the editor's top and bottom borders (extension status rows stay below unless **Footer → Other → Show beside model** is enabled). Compatible editors keep their normal input handling, completion, and ghost text; editors that can't be framed automatically stay on the separate footer.
 - **Extension-friendly** — Other extensions can render their own status rows (or fold short `ctx.ui.setStatus()` items into the model row via **Show beside model**), or [publish segments directly into the main footer](./docs/footer-segments.md).
+
+In fullscreen mode, turn on **Appearance → Editor → Completion popup** in `/open-tui` to show command (`/`) and file (`@`) suggestions above the input. The list shares the editor's top border and changes height without moving the input or footer. Pi keeps suggestions below the input in regular mode, in unsupported layouts, or when the full menu would not fit above.
 
 See [editor compatibility and layout](./docs/implementation.md#editor-and-layout) for integration details.
 

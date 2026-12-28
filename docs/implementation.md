@@ -37,6 +37,14 @@ Editor factories registered via the current `ctx.ui.setEditorComponent()` API wo
 
 For cursor shapes, **Block** keeps the editor's native cursor behavior. **Bar**, **Bar (blink)**, **Underline**, and **Underline (blink)** enable the terminal's hardware cursor and emit cursor-shape escape sequences (requiring terminal support). Cleanup restores the previous hardware-cursor visibility.
 
+#### Completion popup
+
+With `floatingAutocomplete` enabled, [floating-autocomplete.ts](../extensions/open-tui/floating-autocomplete.ts) separates Pi's native list from the framed editor in fullscreen mode. It checks the rendered list height and saves the candidate rows by editor width. After layout, a guarded `TuiAltScreen.compositeScrollToEndIndicator` hook locates the editor or its single-child container in the current frame. Only the two top corners change on the screen copy. The border contents and adjacent panels stay intact.
+
+The editor must be at least 12 columns wide. The popup needs room for the maximum number of items, a count row and its top border. If space is short, suggestions stay inline until the terminal gains the missing rows or the list closes. Clipped or ambiguous layouts also fall back inline. Pi skips drawing over image lines, so the same fallback applies when a Kitty or iTerm2 image occupies the join or a sidebar image would leave a popup row unpainted.
+
+Search and settings hide the popup without resizing the input. Pi keeps keyboard focus in the editor. The popup rejects stale clicks while suggestions refresh or after the text, cursor or prefix changes. Selection gestures started in the transcript finish there. Cancelling completion removes the overlay synchronously so a submitted command can switch renderers immediately.
+
 #### Responsive footer layout
 
 [footer.ts](../extensions/open-tui/footer.ts) and [utils.ts](../extensions/open-tui/utils.ts) fit segments against visible terminal width:
@@ -169,6 +177,14 @@ Python 版本检测要求 `ctx.isProjectTrusted()` 返回 `true`：
 通过当前 `ctx.ui.setEditorComponent()` 注册的编辑器工厂无论在 `pi-open-tui` 之前还是之后加载，都能正常配合。运行时替换的编辑器（包括来自新快捷键上下文的替换）会在挂载时自动装饰，临时对话框则保持原样。卸载清理时仅恢复仍归属 `pi-open-tui` 的方法，保留最新的工厂和后注册的包装层。注意：该加载顺序保证不涵盖顶栏/底栏替换，也不适用于绕过当前注册 API（如缓存旧 setter 或直接改写接口方法）的扩展。
 
 光标样式方面，**块（Block）** 沿用编辑器原生表现；**竖线（Bar）**、**竖线（闪）**、**下划线（Underline）** 与 **下划线（闪）** 会开启终端硬件光标并通过转义序列设置形状（需要终端支持），清理时恢复原有的硬件光标可见状态。
+
+#### 悬浮补全
+
+开启 `floatingAutocomplete` 后，[floating-autocomplete.ts](../extensions/open-tui/floating-autocomplete.ts) 在全屏模式下核对原生补全列表的渲染高度，从加框输入框中分离候选行，并按编辑器宽度保存。布局完成后，通过检测可用性的 `TuiAltScreen.compositeScrollToEndIndicator` 钩子在当前帧定位编辑器或只含该编辑器的容器。拼接时只替换屏幕副本中的两个顶角，保留边框内容和相邻侧栏。
+
+输入框至少需有 12 列，上方需能容纳最大候选行数、计数行和顶边。高度不足时保持内联补全，直到终端补足缺少的行数或列表关闭。布局无法唯一定位、输入框被裁切时也会回退内联。Pi 会跳过含图片的行，因此拼接行含 Kitty 或 iTerm2 图片，或侧栏图片会导致某行候选无法绘制时，同样回退内联。
+
+打开搜索或设置会暂时隐藏浮层，输入框高度保持不变。键盘焦点留在编辑器，列表刷新期间或文本、光标、前缀变化后的过期点击会被拦截。从正文开始的划词仍交由 Pi 结束。取消补全时同步移除浮层条目，便于提交的命令立即切换渲染模式。
 
 #### 自适应底栏排版
 
