@@ -558,3 +558,83 @@ test("fullscreen TuiAltScreen routes scrolled clicks to folded group headers", (
 	tui.renderNow();
 	assertOrder(tui.getScreenLines().map(stripAnsi), "▾ Read 2 files", "Read(a.ts)", "Read(b.ts)");
 });
+
+test("live minimal groups reserve thinking space without shifting scroll and release on settlement", (t) => {
+	for (const peekLines of [0, 1, 2] as const) {
+		const tui = new TuiAltScreen({ columns: 80, rows: 12, write() {} } as unknown as Terminal, false, undefined, { copyOnSelect: false });
+		tui.requestRender = () => {};
+		Object.assign(tui, { stopped: false, altScreenActive: true });
+		const { documentContainer, chatContainer } = documentLayout();
+		const { scroll, stack } = fullscreenLayout(documentContainer);
+		tui.setLayoutRoot(stack);
+		let working = true;
+		t.after(install(tui, { isAgentWorking: () => working, getThinkingPeekLines: () => peekLines }).cleanup);
+		for (let i = 0; i < 12; i++) chatContainer.addChild(new UserMessageComponent(`Prompt ${i}`));
+		chatContainer.addChild(makeAssistant([{ type: "thinking", thinking: "plan" }]));
+		for (const file of ["1.ts", "2.ts", "3.ts", "4.ts"]) chatContainer.addChild(read(tui, file));
+		tui.renderNow();
+		const top = scroll.scrollTop;
+		assert.ok(top > 0);
+		const check = () => { tui.renderNow(); assert.equal(scroll.scrollTop, top); };
+		const next = makeAssistant([]);
+		chatContainer.addChild(next);
+		check();
+		next.setHiddenThinkingLabel("~ think ⠋ a");
+		next.updateContent({ role: "assistant", content: [{ type: "thinking", thinking: "a" }], stopReason: "stop" } as Message, true);
+		check();
+		if (peekLines === 2) { next.setHiddenThinkingLabel("~ think ⠙ a\n          b"); check(); }
+		next.setHiddenThinkingLabel("~ think ✓");
+		check();
+		chatContainer.addChild(read(tui, "5.ts"));
+		check();
+		working = false;
+		tui.renderNow();
+		assert.match(chatContainer.render(80).map(stripAnsi).at(-1)!, /▸ Read 5 files/);
+		chatContainer.addChild(makeAssistant([{ type: "text", text: "Done." }]));
+		tui.renderNow();
+		const tail = chatContainer.render(80).map(stripAnsi).slice(-3);
+		assert.match(tail[0]!, /▸ Read 5 files/);
+		assert.equal(tail[1], "");
+		assert.match(tail[2]!, /Done\./);
+	}
+});
+
+test("thinking reservation keeps clicks and wrapping intact, and skips non-thinking or released states", (t) => {
+	let peekLines = 2;
+	const { tui, chat, lines, click } = setup(t, { isAgentWorking: () => true, getThinkingPeekLines: () => peekLines });
+	const assistants = () => chat.children.filter((c): c is AssistantMessageComponent => c instanceof AssistantMessageComponent);
+	chat.addChild(read(tui, "a.ts"));
+	assert.notEqual(lines().at(-1), "");
+
+	chat.addChild(makeAssistant([{ type: "thinking", thinking: "Deep analysis" }]));
+	const base = lines();
+	assert.equal(base.at(-2)?.trim(), "Thinking...");
+	assert.equal(base.at(-1), "");
+	assert.equal(chat.handleMouse(mouseEvent("click", 4, base.length - 1, { width: 100, height: base.length })), undefined);
+	click("Thinking...", 2);
+	assert.equal(lines().length, base.length);
+	click("Deep analysis", 2);
+	assert.equal(lines().at(-2)?.trim(), "Thinking...");
+	click("Thinking...", 2);
+	chat.addChild(read(tui, "b.ts"));
+	const absorbed = lines();
+	assert.deepEqual(absorbed.slice(-3), ["", "", ""]);
+	const second = makeAssistant([{ type: "thinking", thinking: "Next" }]);
+	chat.addChild(second);
+	assert.equal(lines().length, absorbed.length);
+
+	second.setHiddenThinkingLabel("one two three four five six seven eight");
+	assert.ok(lines(12).some((line) => line.includes("eight")));
+
+	chat.addChild(read(tui, "c.ts"));
+	peekLines = 0;
+	for (const a of assistants()) a.setHiddenThinkingLabel("");
+	assert.notEqual(lines().at(-1), "");
+	for (const a of assistants()) a.setHiddenThinkingLabel("Thinking...");
+	assert.deepEqual(lines().slice(-2), ["", ""]);
+	for (const a of assistants()) a.setHideThinkingBlock(false);
+	assert.notEqual(lines().at(-1), "");
+	for (const a of assistants()) a.setHideThinkingBlock(true);
+	click("● Working");
+	assert.notEqual(lines().at(-1), "");
+});
