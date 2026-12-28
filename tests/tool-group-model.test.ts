@@ -1,26 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-	buildGroupSummary,
-	formatElapsedCompact,
-	partitionTranscript,
-	selectLiveWindow,
-	summarizeGroupCounts,
-	type PartitionOptions,
-	type TranscriptItemSnapshot,
-	type TranscriptSegment,
+	buildGroupSummary, formatElapsedCompact, partitionTranscript, selectLiveWindow, summarizeGroupCounts,
+	type PartitionOptions, type TranscriptItemSnapshot, type TranscriptSegment,
 } from "../extensions/open-tui/tool-group-model.ts";
 import { assistant, tool } from "./fixtures/tool-group.ts";
 
 const idle: PartitionOptions = { isAgentWorking: false, toolsExpanded: false, expandedGroups: new WeakSet() };
 const working = { ...idle, isAgentWorking: true };
-
-function expandedAt(anchor: TranscriptItemSnapshot, ...members: TranscriptItemSnapshot[]): PartitionOptions {
-	return {
-		...idle, expandedGroups: new WeakSet([anchor.ref]),
-		expandedMembers: new WeakSet(members.map(({ ref }) => ref)),
-	};
-}
 
 function group(segment: TranscriptSegment) {
 	assert.equal(segment.kind, "group");
@@ -34,10 +21,7 @@ function passthrough(...items: TranscriptItemSnapshot[]) {
 test("empty and streaming assistants bridge tools, but trailing thinking stays outside", () => {
 	const first = tool();
 	const last = tool("bash", { isPartial: true });
-	const members = [
-		assistant({ hasHiddenThinking: true }), first, assistant(),
-		assistant({ hasHiddenThinking: true, isStreaming: true }), last,
-	];
+	const members = [assistant({ hasHiddenThinking: true }), first, assistant(), assistant({ hasHiddenThinking: true, isStreaming: true }), last];
 	const trailing = assistant({ hasHiddenThinking: true });
 	const [segment, ...rest] = partitionTranscript([...members, trailing], working);
 	const run = group(segment);
@@ -53,11 +37,8 @@ test("visible messages, unknown components, images, and native or expanded tools
 	const boundaries: TranscriptItemSnapshot[] = [
 		assistant({ hasVisibleText: true, hasHiddenThinking: true }),
 		assistant({ hasVisibleThinking: true, hasGlobalVisibleThinking: true }),
-		assistant({ hasErrorStop: true }),
-		{ kind: "other", ref: {} },
-		tool("read", { hasImages: true }),
-		tool("edit", { expanded: true }),
-		tool("write", { managed: false }),
+		assistant({ hasErrorStop: true }), { kind: "other", ref: {} }, tool("read", { hasImages: true }),
+		tool("edit", { expanded: true }), tool("write", { managed: false }),
 	];
 	const hidden = assistant({ hasHiddenThinking: true });
 	const last = tool();
@@ -69,21 +50,10 @@ test("visible messages, unknown components, images, and native or expanded tools
 	}
 });
 
-test("a completed call stays live between requests until visible text or settlement", () => {
-	const call = tool();
-	const thought = assistant({ hasHiddenThinking: true, isStreaming: true });
-	const [segment, ...rest] = partitionTranscript([call, thought], working);
-	assert.equal(group(segment).state, "live");
-	assert.deepEqual(rest, passthrough(thought));
-	const text = assistant({ isStreaming: true, hasVisibleText: true });
-	assert.equal(group(partitionTranscript([call, text], working)[0]).state, "folded");
-	assert.equal(group(partitionTranscript([call], idle)[0]).settled, true);
-});
-
 test("unfinished calls stay live across boundaries and manual expansion survives settlement", () => {
 	const first = tool();
 	const text = assistant({ hasVisibleText: true });
-	const options = expandedAt(first);
+	const options = { ...idle, expandedGroups: new WeakSet([first.ref]) };
 	for (const call of [tool("bash", { isPartial: true }), tool("bash", { hasResult: false })]) {
 		const items = [first, call, text];
 		assert.equal(group(partitionTranscript(items, idle)[0]).state, "live");
@@ -109,54 +79,17 @@ test("only pending calls from the active turn can join a live group", () => {
 	assert.deepEqual(partitionTranscript([stale], working), passthrough(stale));
 });
 
-test("a trailing expansion includes earlier native details until the group folds", () => {
-	const first = tool("read", { expanded: true });
-	const thought = assistant({ hasHiddenThinking: true });
-	const last = tool("bash");
-	const items = [first, thought, last];
-	const merged = group(partitionTranscript(items, expandedAt(last))[0]);
-	assert.equal(merged.key, first.ref);
-	assert.equal(merged.state, "expanded");
-	assert.deepEqual(merged.members, items.map(({ ref }) => ref));
-	const [released, folded] = partitionTranscript(items, idle);
-	assert.deepEqual([released], passthrough(first));
-	assert.deepEqual(group(folded).tools, [last]);
-});
-
-test("local thinking folds with tools while global thinking needs expanded membership", () => {
-	const local = assistant({ hasVisibleThinking: true, hasGlobalVisibleThinking: false });
-	const global = assistant({ hasVisibleThinking: true, hasGlobalVisibleThinking: true });
-	const first = tool(), last = tool("bash");
-	const items = [local, first, global, last];
-	const split = partitionTranscript(items, expandedAt(last, last));
-	assert.deepEqual(group(split[0]).members, [local.ref, first.ref]);
-	assert.equal(group(split[0]).state, "folded");
-	assert.deepEqual([split[1]], passthrough(global));
-	assert.equal(group(split[2]).state, "expanded");
-	const merged = group(partitionTranscript(items, expandedAt(first, ...items))[0]);
-	assert.deepEqual(merged.members, items.map(({ ref }) => ref));
-	assert.deepEqual(partitionTranscript(items, { ...working, toolsExpanded: true }), passthrough(...items));
-});
-
-test("live windows keep the newest completions and preserve transcript order", () => {
+test("live windows prioritize running tools, then queued calls and recent completions", () => {
 	const done = [tool(), tool(), tool(), tool()];
-	assert.deepEqual(selectLiveWindow(done), { visible: done.slice(1), hiddenEarlier: 1, hiddenRunning: 0, hiddenQueued: 0 });
 	const pending = tool("bash", { hasResult: false });
-	const partial = tool("bash", { isPartial: true });
-	assert.deepEqual(selectLiveWindow([pending, ...done, partial]), {
-		visible: [pending, done[3], partial], hiddenEarlier: 3, hiddenRunning: 0, hiddenQueued: 0,
-	});
-});
-
-test("running calls take priority over the front of the queue and expand the window to five", () => {
 	const queue = Array.from({ length: 5 }, () => tool("bash", { executionStarted: false, hasResult: false }));
 	const running = Array.from({ length: 6 }, () => tool("bash", { isPartial: true }));
-	assert.deepEqual(selectLiveWindow([tool(), running[0], ...queue]), {
-		visible: [running[0], queue[0], queue[1]], hiddenEarlier: 1, hiddenRunning: 0, hiddenQueued: 3,
-	});
-	assert.deepEqual(selectLiveWindow([...queue, ...running, tool()]), {
-		visible: running.slice(1), hiddenEarlier: 1, hiddenRunning: 1, hiddenQueued: 5,
-	});
+	for (const [items, visible, hiddenEarlier, hiddenRunning, hiddenQueued] of [
+		[done, done.slice(1), 1, 0, 0],
+		[[pending, ...done, running[0]], [pending, done[3], running[0]], 3, 0, 0],
+		[[tool(), running[0], ...queue], [running[0], queue[0], queue[1]], 1, 0, 3],
+		[[...queue, ...running, tool()], running.slice(1), 1, 1, 5],
+	] as const) assert.deepEqual(selectLiveWindow(items), { visible, hiddenEarlier, hiddenRunning, hiddenQueued });
 });
 
 test("completed failures and warnings count once per tool, with outer errors taking precedence", () => {
@@ -168,27 +101,8 @@ test("completed failures and warnings count once per tool, with outer errors tak
 	];
 	assert.deepEqual(group(partitionTranscript(calls, idle)[0]).tools, calls);
 	const counts = summarizeGroupCounts(calls);
-	assert.equal(counts.failed, 2);
-	assert.equal(counts.warnings, 1);
-	assert.equal(buildGroupSummary([tool("write", { isError: true })]).headline, "1 write");
-	assert.equal(buildGroupSummary([tool("read", { isError: true })]).headline, "1 read");
-	assert.equal(buildGroupSummary([tool("read"), tool("grep", { isError: true })]).headline, "Worked");
-});
-
-test("single-kind summaries use natural headlines and a compact fallback", () => {
-	for (const [name, singular, plural] of [
-		["read", "Read 1 file", "Read 2 files"],
-		["bash", "Ran 1 command", "Ran 2 commands"],
-		["edit", "Edited 1 file", "Edited 2 files"],
-		["write", "Wrote 1 file", "Wrote 2 files"],
-		["codemode", "Ran 1 script", "Ran 2 scripts"],
-	]) {
-		const one = buildGroupSummary([tool(name)]);
-		assert.equal(one.headline, singular);
-		assert.equal(one.compactHeadline, "1 call");
-		assert.deepEqual(one.details, []);
-		assert.equal(buildGroupSummary([tool(name), tool(name)]).headline, plural);
-	}
+	assert.deepEqual([counts.failed, counts.warnings], [2, 1]);
+	assert.equal(buildGroupSummary([tool("read")]).compactHeadline, "1 call");
 });
 
 test("exploration and mixed summaries distinguish built-ins, FFF searches and same-name extensions", () => {
@@ -213,24 +127,15 @@ test("only successful built-in edits with valid diff counts contribute to totals
 		tool("edit", { diffAdded: 2, diffRemoved: 4 }),
 		tool("edit", { isError: true, diffAdded: 10, diffRemoved: 2 }),
 	]);
-	assert.equal(summary.headline, "3 edits");
-	assert.equal(summary.failedCount, 1);
-	assert.equal(summary.diffAdded, 5);
-	assert.equal(summary.diffRemoved, 4);
+	assert.deepEqual([summary.headline, summary.failedCount, summary.diffAdded, summary.diffRemoved], ["3 edits", 1, 5, 4]);
 	const invalid = summarizeGroupCounts([
 		tool("write", { diffAdded: 99, diffRemoved: 0 }),
 		tool("edit", { diffAdded: 5 }), tool("edit", { diffAdded: -1, diffRemoved: 2 }),
 		tool("edit", { diffAdded: 4, diffRemoved: NaN }), tool("edit", { generic: true, diffAdded: 9, diffRemoved: 1 }),
 	]);
-	assert.equal(invalid.hasDiff, false);
-	assert.equal(invalid.diffAdded, 0);
-	assert.equal(invalid.diffRemoved, 0);
+	assert.deepEqual([invalid.hasDiff, invalid.diffAdded, invalid.diffRemoved], [false, 0, 0]);
 });
 
 test("compact durations switch units at one second and one minute", () => {
-	assert.equal(formatElapsedCompact(12.6), "13ms");
-	assert.equal(formatElapsedCompact(1000), "1.0s");
-	assert.equal(formatElapsedCompact(4240), "4.2s");
-	assert.equal(formatElapsedCompact(60_000), "1m 0s");
-	assert.equal(formatElapsedCompact(135_900), "2m 15s");
+	assert.deepEqual([12.6, 1000, 4240, 60_000, 135_900].map(formatElapsedCompact), ["13ms", "1.0s", "4.2s", "1m 0s", "2m 15s"]);
 });

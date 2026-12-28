@@ -188,63 +188,64 @@ export function fitSegmentsByPriority(
 		truncate: s.truncate,
 		w: visibleWidth(s.text),
 	}));
-	const totalW = () => {
-		const active = items.filter((it) => it.text !== "");
-		return active.reduce((width, item, index) => width + item.w + (index === 0
-			? 0
-			: options.gapWidth?.(active[index - 1]!.index, item.index) ?? 1), 0);
+	const gapWidth = options.gapWidth;
+	const measure = () => {
+		let total = 0;
+		let prevIndex = -1;
+		let worst = -1;
+		for (let i = 0; i < items.length; i++) {
+			const item = items[i]!;
+			if (item.text === "") continue;
+			if (prevIndex !== -1) total += gapWidth ? gapWidth(prevIndex, item.index) : 1;
+			total += item.w;
+			prevIndex = item.index;
+			if (worst === -1 || item.priority < items[worst]!.priority) worst = i;
+		}
+		return { total, worst };
 	};
 	// Compact (e.g. cwd -> basename) before sacrificing any segment content.
-	if (totalW() > maxW) {
+	let { total: nowTotal, worst } = measure();
+	if (nowTotal > maxW) {
 		const compactItems = options.compactOrder === "priority"
 			? [...items].sort((a, b) => a.priority - b.priority || a.index - b.index)
 			: items;
 		for (const item of compactItems) {
-			if (!item.compactText || visibleWidth(item.compactText) >= item.w) continue;
+			if (!item.compactText) continue;
+			const compactW = visibleWidth(item.compactText);
+			if (compactW >= item.w) continue;
 			item.text = item.compactText;
-			item.w = visibleWidth(item.text);
-			if (totalW() <= maxW) break;
+			nowTotal -= item.w - compactW;
+			item.w = compactW;
+			if (nowTotal <= maxW) break;
 		}
+		({ total: nowTotal, worst } = measure());
 	}
 	// A segment whose `truncate` cannot actually shrink would otherwise spin here
 	// forever and block the render timer. Require each pass to make progress, and
 	// drop the worst segment when it does not, so layout always terminates.
+	const ellipsisW = visibleWidth(ellipsis);
 	let lastTotal = Infinity;
-	while (totalW() > maxW) {
-		const nowTotal = totalW();
+	while (nowTotal > maxW && worst !== -1) {
+		const target = items[worst]!;
 		if (nowTotal >= lastTotal) {
-			let worst = -1;
-			for (let i = 0; i < items.length; i++) {
-				if (items[i].text !== "" && (worst === -1 || items[i].priority < items[worst].priority)) {
-					worst = i;
-				}
-			}
-			if (worst === -1) break;
-			items[worst].text = "";
-			items[worst].w = 0;
-			continue;
-		}
-		lastTotal = nowTotal;
-		let target = -1;
-		for (let i = 0; i < items.length; i++) {
-			if (items[i].text !== "" && (target === -1 || items[i].priority < items[target].priority)) {
-				target = i;
-			}
-		}
-		if (target === -1) break;
-		const avail = maxW - (nowTotal - items[target].w);
-		if (avail <= visibleWidth(ellipsis)) {
-			items[target].text = "";
-			items[target].w = 0;
-		} else if (avail < items[target].w) {
-			const truncate = items[target].truncate;
-			items[target].text = truncate
-				? truncate(items[target].text, avail, ellipsis)
-				: truncateToWidth(items[target].text, avail, ellipsis);
-			items[target].w = visibleWidth(items[target].text);
+			target.text = "";
+			target.w = 0;
 		} else {
-			break;
+			lastTotal = nowTotal;
+			const avail = maxW - (nowTotal - target.w);
+			if (avail <= ellipsisW) {
+				target.text = "";
+				target.w = 0;
+			} else if (avail < target.w) {
+				target.text = target.truncate
+					? target.truncate(target.text, avail, ellipsis)
+					: truncateToWidth(target.text, avail, ellipsis);
+				target.w = visibleWidth(target.text);
+			} else {
+				break;
+			}
 		}
+		({ total: nowTotal, worst } = measure());
 	}
 	return items.map((it) => it.text);
 }
@@ -437,6 +438,18 @@ export function pickSlashCommandTips(
 
 	const picked = pool.slice(0, Math.max(0, count));
 	return [...fixed, ...picked].map((name) => (name.startsWith("/") ? name : `/${name}`));
+}
+
+export function patchMethod<T extends object, K extends keyof T>(target: T, key: K, value: T[K]): () => void {
+	const had = Object.prototype.hasOwnProperty.call(target, key);
+	const original = target[key];
+	target[key] = value;
+	return () => {
+		// Another extension may have wrapped ours; leave its wrapper in place then.
+		if (target[key] !== value) return;
+		if (had) target[key] = original;
+		else Reflect.deleteProperty(target, key);
+	};
 }
 
 export const MIN_LEFT_WIDTH = 28;

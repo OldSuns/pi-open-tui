@@ -14,7 +14,7 @@ import {
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
-import { stripAnsi } from "./utils.ts";
+import { patchMethod, stripAnsi } from "./utils.ts";
 
 const LABEL = "[Copy]";
 // Below this width a frame plus label would crowd the code, so Pi's plain fences are kept.
@@ -251,18 +251,6 @@ export function restoreTabs(source: string, ordinal: number, rendered: string): 
 	return rendered;
 }
 
-function patch<T extends object, K extends keyof T>(target: T, key: K, value: T[K]): () => void {
-	const had = Object.prototype.hasOwnProperty.call(target, key);
-	const original = target[key];
-	target[key] = value;
-	return () => {
-		// Another extension may have wrapped ours; leave its wrapper in place then.
-		if (target[key] !== value) return;
-		if (had) target[key] = original;
-		else Reflect.deleteProperty(target, key);
-	};
-}
-
 export function installCopyButtons(options: {
 	getTui: () => TUI | undefined;
 	getTheme: () => Theme;
@@ -308,7 +296,7 @@ export function installCopyButtons(options: {
 	const originalAltScreenMouse = altScreenProto.handleMouseEvent;
 
 	const restores = [
-		patch(altScreenProto, "handleMouseEvent", function (this: AltScreenInternals, raw) {
+		patchMethod(altScreenProto, "handleMouseEvent", function (this: AltScreenInternals, raw) {
 			// Pi's stable TUI Proxy binds methods to the real renderer and forwards fields.
 			// The child list identifies that renderer, even when mode switches reuse a terminal.
 			if (!active() || this.children !== options.getTui()?.children) {
@@ -339,7 +327,7 @@ export function installCopyButtons(options: {
 			}
 			return originalAltScreenMouse.call(this, raw);
 		}),
-		patch(markdownProto, "renderToken", function (this: MarkdownInternals, token, width, nextTokenType, styleContext) {
+		patchMethod(markdownProto, "renderToken", function (this: MarkdownInternals, token, width, nextTokenType, styleContext) {
 			const scope = renderScope;
 			if (!installed || !scope?.active || scope.owner !== this || token.type !== "code") {
 				return originalRenderToken.call(this, token, width, nextTokenType, styleContext);
@@ -363,7 +351,7 @@ export function installCopyButtons(options: {
 			scope.state.descriptors.set(id, { text: token.text, label: showLabel });
 			return lines;
 		}),
-		patch(markdownProto, "render", function (this: MarkdownInternals, width) {
+		patchMethod(markdownProto, "render", function (this: MarkdownInternals, width) {
 			if (!installed) return originalRender.call(this, width);
 			const enabled = active();
 			const previous = markdownRegions.get(this);
@@ -445,7 +433,7 @@ export function installCopyButtons(options: {
 				throw error;
 			}
 		}),
-		patch(markdownProto, "handleMouse", function (this: MarkdownInternals, event) {
+		patchMethod(markdownProto, "handleMouse", function (this: MarkdownInternals, event) {
 			if (!active()) {
 				cancelStalePress(this, []);
 				return originalMarkdownMouse?.call(this, event);
@@ -453,7 +441,7 @@ export function installCopyButtons(options: {
 			const regions = markdownRegions.get(this)?.regions ?? [];
 			return handleCopyMouse(this, regions, event, copy) ?? originalMarkdownMouse?.call(this, event);
 		}),
-		patch(userProto, "render", function (this: UserMessageInternals, width) {
+		patchMethod(userProto, "render", function (this: UserMessageInternals, width) {
 			if (!installed) return originalUserRender.call(this, width);
 			const nativeLines = originalUserRender.call(this, width);
 			const pad = typeof this.outputPad === "number" ? this.outputPad : 1;
@@ -482,7 +470,7 @@ export function installCopyButtons(options: {
 			});
 			return lines;
 		}),
-		patch(userProto, "handleMouse", function (this: UserMessageInternals, event) {
+		patchMethod(userProto, "handleMouse", function (this: UserMessageInternals, event) {
 			if (!active()) {
 				cancelStalePress(this, []);
 				return originalUserMouse?.call(this, event);

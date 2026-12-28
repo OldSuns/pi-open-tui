@@ -200,10 +200,6 @@ function createDefaultConfig(path: string): "created" | "exists" | "error" {
 	}
 }
 
-export function ensureConfigExists(): void {
-	createDefaultConfig(getConfigPath());
-}
-
 // Protect a repaired file until its settings have been loaded.
 let unreadablePath: string | undefined;
 let tmpSeq = 0;
@@ -225,17 +221,8 @@ export function loadConfig(notify?: (msg: string, level: "warning" | "info") => 
 	for (let attempt = 0; ; attempt++) {
 		try {
 			const config = deepMerge(DEFAULT_CONFIG, readConfigFile(path));
-			if (typeof config.enabled !== "boolean") {
-				config.enabled = DEFAULT_CONFIG.enabled;
-			}
-			if (typeof config.header !== "boolean") {
-				config.header = DEFAULT_CONFIG.header;
-			}
-			if (typeof config.inlineFooter !== "boolean") {
-				config.inlineFooter = DEFAULT_CONFIG.inlineFooter;
-			}
-			if (typeof config.copyButtons !== "boolean") {
-				config.copyButtons = DEFAULT_CONFIG.copyButtons;
+			for (const key of ["enabled", "header", "inlineFooter", "copyButtons"] as const) {
+				if (typeof config[key] !== "boolean") config[key] = DEFAULT_CONFIG[key];
 			}
 			if (!CWD_FORMATS.includes(config.footerCwdFormat)) {
 				config.footerCwdFormat = DEFAULT_CONFIG.footerCwdFormat;

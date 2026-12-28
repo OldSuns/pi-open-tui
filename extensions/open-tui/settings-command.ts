@@ -167,222 +167,120 @@ const COPY = {
 } as const;
 
 type SettingsCopy = (typeof COPY)[SettingsLanguage];
+type LabelKey = keyof SettingsCopy["labels"];
+type SectionKey = keyof SettingsCopy["sections"];
+type SegmentKey = keyof OpenTuiConfig["footerSegments"];
+type TelemetryKey = keyof OpenTuiConfig["telemetry"];
 
-function formatThinkingPeekLines(lines: ThinkingPeekLines, copy: SettingsCopy): string {
-	const values = [copy.values.thinkingPeek.off, copy.values.thinkingPeek.one, copy.values.thinkingPeek.two];
-	return values[lines] ?? values[0];
+const ICON_MODES: readonly IconMode[] = ["auto", "nerd", "unicode", "ascii"];
+const PEEK_LINES_ORDER: readonly ThinkingPeekLines[] = [0, 1, 2];
+
+function cycleValue<T>(list: readonly T[], current: T): T {
+	return list[(list.indexOf(current) + 1) % list.length]!;
 }
 
-function toggleSetting(config: OpenTuiConfig, key: keyof OpenTuiConfig["footerSegments"]): OpenTuiConfig {
-	return {
-		...config,
-		footerSegments: {
-			...config.footerSegments,
-			[key]: !config.footerSegments[key],
-		},
-	};
-}
+const SEGMENT_GROUPS: readonly { section: SectionKey; keys: readonly SegmentKey[] }[] = [
+	{ section: "location", keys: ["cwd", "hostname", "sessionName"] },
+	{ section: "git", keys: ["gitBranch", "gitStatus", "gitCommit"] },
+	{ section: "runtime", keys: ["runtime", "context", "contextBar", "liveTps"] },
+	{ section: "usage", keys: ["tokens", "cost"] },
+	{ section: "other", keys: ["extensionStatuses", "extensionStatusesInMainRow", "extensionSegments", "capitalizeProviderName", "nerdIconSpacing"] },
+];
 
-function cycleIconMode(config: OpenTuiConfig): OpenTuiConfig {
-	const order: IconMode[] = ["auto", "nerd", "unicode", "ascii"];
-	const currentIdx = order.indexOf(config.icons.mode);
-	const next = order[(currentIdx + 1) % order.length]!;
-	return { ...config, icons: { mode: next } };
-}
+const TELEMETRY_KEYS: readonly [TelemetryKey, LabelKey][] = [
+	["tps", "tps"],
+	["ttft", "ttft"],
+	["duration", "totalDuration"],
+	["tokens", "tokenCounts"],
+	["stalls", "stallDetails"],
+	["cost", "costRate"],
+];
 
-function toggleEnabled(config: OpenTuiConfig): OpenTuiConfig {
-	return { ...config, enabled: !config.enabled };
-}
-
-function toggleLanguage(config: OpenTuiConfig): OpenTuiConfig {
-	return { ...config, settingsLanguage: config.settingsLanguage === "en" ? "zh" : "en" };
-}
-
-function cycleCursorStyle(config: OpenTuiConfig): OpenTuiConfig {
-	const currentIdx = CURSOR_STYLES.indexOf(config.cursorStyle);
-	const next = CURSOR_STYLES[(currentIdx + 1) % CURSOR_STYLES.length]!;
-	return { ...config, cursorStyle: next };
-}
-
-function toggleTelemetry(config: OpenTuiConfig, key: keyof OpenTuiConfig["telemetry"]): OpenTuiConfig {
-	return {
-		...config,
-		telemetry: { ...config.telemetry, [key]: !config.telemetry[key] },
-	};
-}
-
-function cycleThinkingPeek(config: OpenTuiConfig): OpenTuiConfig {
-	const next = ([1, 2, 0] as const)[config.thinkingPeek.lines] ?? 0;
-	return {
-		...config,
-		thinkingPeek: { lines: next },
-	};
-}
-
-function buildFeaturesItems(config: OpenTuiConfig, copy: SettingsCopy): SettingGroup[] {
+function buildGroups(tab: Tab, config: OpenTuiConfig, copy: SettingsCopy): SettingGroup[] {
 	const flag = (value: boolean) => value ? copy.values.on : copy.values.off;
-	return [
-		{
-			label: copy.sections.extension,
-			items: [{ id: "enabled", label: copy.labels.enabled, currentValue: flag(config.enabled) }],
-		},
-		{
-			label: copy.sections.interface,
-			items: [
-				{ id: "header", label: copy.labels.header, currentValue: flag(config.header) },
-				{ id: "settingsLanguage", label: copy.labels.language, currentValue: copy.values.languages[config.settingsLanguage] },
-			],
-		},
-		{
-			label: copy.sections.messages,
-			items: [
-				{ id: "thinkingPeek", label: copy.labels.thinkingPeek, currentValue: formatThinkingPeekLines(config.thinkingPeek.lines, copy) },
-				{ id: "copyButtons", label: copy.labels.copyButtons, currentValue: flag(config.copyButtons) },
-				{ id: "toolView", label: copy.labels.toolView, currentValue: copy.values.toolView[config.toolView.mode] },
-				...(config.toolView.mode !== "native" ? [
-					{ id: "extensionTools", label: `  ${copy.labels.extensionTools}`, currentValue: flag(config.toolView.extensionTools) },
-				] : []),
-			],
-		},
-		{
-			label: copy.sections.footer,
-			items: [{ id: "inlineFooter", label: copy.labels.inlineFooter, currentValue: flag(config.inlineFooter) }],
-		},
-	];
-}
-
-function buildIconsItems(config: OpenTuiConfig, copy: SettingsCopy): SettingGroup[] {
-	return [
-		{
-			label: copy.sections.icons,
-			items: [{ id: "mode", label: copy.labels.iconMode, currentValue: copy.values.icons[config.icons.mode] }],
-		},
-		{
-			label: copy.sections.editor,
-			items: [{ id: "cursorStyle", label: copy.labels.cursorStyle, currentValue: copy.values.cursorStyles[config.cursorStyle] }],
-		},
-	];
-}
-
-function buildSegmentsItems(config: OpenTuiConfig, copy: SettingsCopy): SettingGroup[] {
-	const segs = config.footerSegments;
-	const flag = (value: boolean) => value ? copy.values.on : copy.values.off;
-	return [
-		{
-			label: copy.sections.location,
-			items: [
-				{ id: "cwd", label: copy.labels.cwd, currentValue: flag(segs.cwd) },
-				{ id: "hostname", label: copy.labels.hostname, currentValue: flag(segs.hostname) },
-				{ id: "sessionName", label: copy.labels.sessionName, currentValue: flag(segs.sessionName) },
-			],
-		},
-		{
-			label: copy.sections.git,
-			items: [
-				{ id: "gitBranch", label: copy.labels.gitBranch, currentValue: flag(segs.gitBranch) },
-				{ id: "gitStatus", label: copy.labels.gitStatus, currentValue: flag(segs.gitStatus) },
-				{ id: "gitCommit", label: copy.labels.gitCommit, currentValue: flag(segs.gitCommit) },
-			],
-		},
-		{
-			label: copy.sections.runtime,
-			items: [
-				{ id: "runtime", label: copy.labels.runtime, currentValue: flag(segs.runtime) },
-				{ id: "context", label: copy.labels.context, currentValue: flag(segs.context) },
-				{ id: "contextBar", label: copy.labels.contextBar, currentValue: flag(segs.contextBar) },
-				{ id: "liveTps", label: copy.labels.liveTps, currentValue: flag(segs.liveTps) },
-			],
-		},
-		{
-			label: copy.sections.usage,
-			items: [
-				{ id: "tokens", label: copy.labels.tokens, currentValue: flag(segs.tokens) },
-				{ id: "cost", label: copy.labels.cost, currentValue: flag(segs.cost) },
-			],
-		},
-		{
-			label: copy.sections.other,
-			items: [
-				{ id: "extensionStatuses", label: copy.labels.extensionStatuses, currentValue: flag(segs.extensionStatuses) },
-				...(segs.extensionStatuses ? [
-					{ id: "extensionStatusesInMainRow", label: `  ${copy.labels.extensionStatusesInMainRow}`, currentValue: flag(segs.extensionStatusesInMainRow) },
-				] : []),
-				{ id: "extensionSegments", label: copy.labels.extensionSegments, currentValue: flag(segs.extensionSegments) },
-				{ id: "capitalizeProviderName", label: copy.labels.capitalizeProviderName, currentValue: flag(segs.capitalizeProviderName) },
-				{ id: "nerdIconSpacing", label: copy.labels.nerdIconSpacing, currentValue: flag(segs.nerdIconSpacing) },
-			],
-		},
-	];
-}
-
-function buildTelemetryItems(config: OpenTuiConfig, copy: SettingsCopy): SettingGroup[] {
-	const telemetry = config.telemetry;
-	const flag = (value: boolean) => value ? copy.values.on : copy.values.off;
-	return [
-		{ items: [{ id: "enabled", label: copy.labels.telemetryEnabled, currentValue: flag(telemetry.enabled) }] },
-		{
-			label: copy.sections.measurements,
-			items: [
-				{ id: "tps", label: copy.labels.tps, currentValue: flag(telemetry.tps) },
-				{ id: "ttft", label: copy.labels.ttft, currentValue: flag(telemetry.ttft) },
-				{ id: "duration", label: copy.labels.totalDuration, currentValue: flag(telemetry.duration) },
-				{ id: "tokens", label: copy.labels.tokenCounts, currentValue: flag(telemetry.tokens) },
-				{ id: "stalls", label: copy.labels.stallDetails, currentValue: flag(telemetry.stalls) },
-				{ id: "cost", label: copy.labels.costRate, currentValue: flag(telemetry.cost) },
-			],
-		},
-	];
+	const peekLabels = [copy.values.thinkingPeek.off, copy.values.thinkingPeek.one, copy.values.thinkingPeek.two];
+	switch (tab) {
+		case "features":
+			return [
+				{ label: copy.sections.extension, items: [{ id: "enabled", label: copy.labels.enabled, currentValue: flag(config.enabled) }] },
+				{
+					label: copy.sections.interface,
+					items: [
+						{ id: "header", label: copy.labels.header, currentValue: flag(config.header) },
+						{ id: "settingsLanguage", label: copy.labels.language, currentValue: copy.values.languages[config.settingsLanguage] },
+					],
+				},
+				{
+					label: copy.sections.messages,
+					items: [
+						{ id: "thinkingPeek", label: copy.labels.thinkingPeek, currentValue: peekLabels[config.thinkingPeek.lines] ?? peekLabels[0]! },
+						{ id: "copyButtons", label: copy.labels.copyButtons, currentValue: flag(config.copyButtons) },
+						{ id: "toolView", label: copy.labels.toolView, currentValue: copy.values.toolView[config.toolView.mode] },
+						...(config.toolView.mode !== "native"
+							? [{ id: "extensionTools", label: `  ${copy.labels.extensionTools}`, currentValue: flag(config.toolView.extensionTools) }]
+							: []),
+					],
+				},
+				{ label: copy.sections.footer, items: [{ id: "inlineFooter", label: copy.labels.inlineFooter, currentValue: flag(config.inlineFooter) }] },
+			];
+		case "icons":
+			return [
+				{ label: copy.sections.icons, items: [{ id: "mode", label: copy.labels.iconMode, currentValue: copy.values.icons[config.icons.mode] }] },
+				{ label: copy.sections.editor, items: [{ id: "cursorStyle", label: copy.labels.cursorStyle, currentValue: copy.values.cursorStyles[config.cursorStyle] }] },
+			];
+		case "segments":
+			return SEGMENT_GROUPS.map(({ section, keys }) => ({
+				label: copy.sections[section],
+				items: keys.flatMap((key) => key === "extensionStatusesInMainRow" && !config.footerSegments.extensionStatuses
+					? []
+					: [{
+						id: key,
+						label: key === "extensionStatusesInMainRow" ? `  ${copy.labels[key]}` : copy.labels[key],
+						currentValue: flag(config.footerSegments[key]),
+					}]),
+			}));
+		case "telemetry":
+			return [
+				{ items: [{ id: "enabled", label: copy.labels.telemetryEnabled, currentValue: flag(config.telemetry.enabled) }] },
+				{
+					label: copy.sections.measurements,
+					items: TELEMETRY_KEYS.map(([id, labelKey]) => ({ id, label: copy.labels[labelKey], currentValue: flag(config.telemetry[id]) })),
+				},
+			];
+	}
 }
 
 function buildItems(tab: Tab, config: OpenTuiConfig): SettingRow[] {
-	const copy = COPY[config.settingsLanguage];
-	let groups: SettingGroup[];
-	switch (tab) {
-		case "features": groups = buildFeaturesItems(config, copy); break;
-		case "icons": groups = buildIconsItems(config, copy); break;
-		case "segments": groups = buildSegmentsItems(config, copy); break;
-		case "telemetry": groups = buildTelemetryItems(config, copy); break;
-	}
-	return groups.flatMap<SettingRow>((group) => [
-		...(group.label ? [
-			{ kind: "header" as const, label: group.label },
-		] : []),
+	return buildGroups(tab, config, COPY[config.settingsLanguage]).flatMap<SettingRow>((group) => [
+		...(group.label ? [{ kind: "header" as const, label: group.label }] : []),
 		...group.items.map((item) => ({ kind: "setting" as const, item })),
 	]);
 }
 
-function handleSettingChange(
-	tab: Tab,
-	itemId: string,
-	config: OpenTuiConfig,
-): OpenTuiConfig {
-	if (tab === "features") {
-		if (itemId === "enabled") return toggleEnabled(config);
-		if (itemId === "header") return { ...config, header: !config.header };
-		if (itemId === "inlineFooter") return { ...config, inlineFooter: !config.inlineFooter };
-		if (itemId === "copyButtons") return { ...config, copyButtons: !config.copyButtons };
-		if (itemId === "settingsLanguage") return toggleLanguage(config);
-		if (itemId === "thinkingPeek") return cycleThinkingPeek(config);
-		if (itemId === "toolView") {
-			const currentIdx = TOOL_VIEW_MODES.indexOf(config.toolView.mode);
-			const mode = TOOL_VIEW_MODES[(currentIdx + 1) % TOOL_VIEW_MODES.length];
-			return { ...config, toolView: { ...config.toolView, mode } };
+function handleSettingChange(tab: Tab, itemId: string, config: OpenTuiConfig): OpenTuiConfig {
+	switch (tab) {
+		case "features":
+			if (itemId === "enabled" || itemId === "header" || itemId === "inlineFooter" || itemId === "copyButtons") {
+				return { ...config, [itemId]: !config[itemId] };
+			}
+			if (itemId === "settingsLanguage") return { ...config, settingsLanguage: config.settingsLanguage === "en" ? "zh" : "en" };
+			if (itemId === "thinkingPeek") return { ...config, thinkingPeek: { lines: cycleValue(PEEK_LINES_ORDER, config.thinkingPeek.lines) } };
+			if (itemId === "toolView") return { ...config, toolView: { ...config.toolView, mode: cycleValue(TOOL_VIEW_MODES, config.toolView.mode) } };
+			if (itemId === "extensionTools") return { ...config, toolView: { ...config.toolView, extensionTools: !config.toolView.extensionTools } };
+			return config;
+		case "icons":
+			if (itemId === "mode") return { ...config, icons: { mode: cycleValue(ICON_MODES, config.icons.mode) } };
+			if (itemId === "cursorStyle") return { ...config, cursorStyle: cycleValue(CURSOR_STYLES, config.cursorStyle) };
+			return config;
+		case "segments": {
+			const key = itemId as SegmentKey;
+			return { ...config, footerSegments: { ...config.footerSegments, [key]: !config.footerSegments[key] } };
 		}
-		if (itemId === "extensionTools") {
-			return { ...config, toolView: { ...config.toolView, extensionTools: !config.toolView.extensionTools } };
+		case "telemetry": {
+			const key = itemId as TelemetryKey;
+			return { ...config, telemetry: { ...config.telemetry, [key]: !config.telemetry[key] } };
 		}
 	}
-	if (tab === "icons") {
-		if (itemId === "mode") return cycleIconMode(config);
-		if (itemId === "cursorStyle") return cycleCursorStyle(config);
-	}
-	if (tab === "segments") {
-		return toggleSetting(config, itemId as keyof OpenTuiConfig["footerSegments"]);
-	}
-	if (tab === "telemetry") {
-		return toggleTelemetry(config, itemId as keyof OpenTuiConfig["telemetry"]);
-	}
-	return config;
 }
 
 // SelectList only receives actual settings. This component inserts section rows

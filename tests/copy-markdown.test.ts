@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { AssistantMessageComponent, getMarkdownTheme, initTheme } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, getMarkdownTheme, initTheme, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { Markdown, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { theme } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
@@ -53,50 +53,46 @@ test("real assistant streaming completion updates Copy without resizing", () => 
 	} finally { copy.cleanup(); }
 });
 
-test("real Markdown keeps each cached, new, and duplicate occurrence paired with its code", () => {
+test("Markdown reuses cached, duplicate and nested blocks with source tabs intact", (t) => {
 	const { copy } = setup();
+	t.after(() => copy.cleanup());
 	const { component } = markdown(blockA);
-	try {
-		check(component, [textA]);
-		for (const [source, expected] of [
-			[blockA + "\n\n" + blockB, [textA, textB]],
-			[blockB + "\n\n" + blockA + "\n\n" + blockB, [textB, textA, textB]],
-			[blockA + "\n\n" + blockA + "\n\n" + blockA, [textA, textA, textA]],
-			[blockB, [textB]],
-			["No code", []],
-		] as const) {
-			component.setText(source);
-			check(component, expected);
-			component.invalidate();
-			check(component, expected);
-		}
-		component.setText(blockA);
-		for (let update = 0; update < 30; update++) {
-			component.setText(blockA + "\n" + "extra ".repeat(update));
-			assert.equal(check(component, [textA]).state.descriptorCount, 1, "obsolete descriptions must be released");
-		}
-	} finally { copy.cleanup(); }
-});
-
-// Source fidelity, nesting, and label eligibility.
-test("real Markdown restores duplicate source tabs and nested occurrences across reuse", () => {
-	const { copy } = setup();
-	const source = nestedCode;
-	const { component } = markdown(source);
-	try {
-		check(component, nestedText);
-		component.setText("- build\n\n  ```make\n  all:\n     echo hi\n  ```\n\n```make\nall:\n\techo hi\n```\n\nTail");
-		check(component, ["all:\n\techo hi"], 18);
-		check(component, ["all:\n   echo hi", "all:\n\techo hi"], 60);
-		component.setText(source + " more");
-		check(component, nestedText);
-		for (const width of [12, 18, 24, 80, 60]) {
-			const lines = component.render(width);
-			assert.ok(lines.every((line) => visibleWidth(line) <= width));
-			assert.ok(lines.every((line) => !line.includes("\x1b_open-tui:")));
-		}
-		check(component, nestedText);
-	} finally { copy.cleanup(); }
+	check(component, [textA]);
+	for (const [source, expected] of [
+		[blockA + "\n\n" + blockB, [textA, textB]],
+		[blockB + "\n\n" + blockA + "\n\n" + blockB, [textB, textA, textB]],
+		[blockA + "\n\n" + blockA + "\n\n" + blockA, [textA, textA, textA]],
+		[blockB, [textB]],
+		["No code", []],
+		[nestedCode, nestedText],
+		["```txt\n\n```\n\nTail", [""]],
+		["```sh\r\n\techo hi\r\n```\r\n\r\nTail", ["\techo hi"]],
+		["```txt\n中🙂 e\u0301\tvalue\n```\n\nTail", ["中🙂 e\u0301\tvalue"]],
+		["```[Copy]\nx\n```\n\nTail", ["x"]],
+		["```" + "long-language".repeat(10) + "\n" + "long ".repeat(60) + "\n```\n\nTail", ["long ".repeat(60)]],
+		["    x\n    y\n\nTail", ["x\ny"]],
+		["```js\nx\n``", ["x"]],
+	] as const) {
+		component.setText(source);
+		check(component, expected);
+		component.invalidate();
+		check(component, expected);
+	}
+	component.setText("- build\n\n  ```make\n  all:\n     echo hi\n  ```\n\n```make\nall:\n\techo hi\n```\n\nTail");
+	check(component, ["all:\n\techo hi"], 18);
+	check(component, ["all:\n   echo hi", "all:\n\techo hi"], 60);
+	component.setText(nestedCode + " more");
+	for (const width of [12, 18, 24, 80, 60]) {
+		const lines = component.render(width);
+		assert.ok(lines.every((line) => visibleWidth(line) <= width));
+		assert.ok(lines.every((line) => !line.includes("\x1b_open-tui:")));
+	}
+	check(component, nestedText);
+	for (let update = 0; update < 30; update++) {
+		component.setText(blockA + "\n" + "extra ".repeat(update));
+		component.render(60);
+		if ([0, 15, 29].includes(update)) assert.equal(check(component, [textA]).state.descriptorCount, 1);
+	}
 });
 
 test("real Markdown handles no-reuse paths, eligibility changes, and literal labels", () => {
@@ -128,28 +124,6 @@ test("real Markdown handles no-reuse paths, eligibility changes, and literal lab
 	} finally { copy.cleanup(); initTheme("dark", false); }
 });
 
-test("real Markdown preserves empty, indented, Unicode, and completed partial-fence code", () => {
-	const { copy } = setup();
-	try {
-		for (const [source, expected] of [
-			["```txt\n\n```\n\nTail", ""],
-			["```sh\r\n\techo hi\r\n```\r\n\r\nTail", "\techo hi"],
-			["```txt\n中🙂 e\u0301\tvalue\n```\n\nTail", "中🙂 e\u0301\tvalue"],
-			["```[Copy]\nx\n```\n\nTail", "x"],
-			["```" + "long-language".repeat(10) + "\n" + "long ".repeat(60) + "\n```\n\nTail", "long ".repeat(60)],
-			["    x\n    y\n\nTail", "x\ny"],
-			["```js\nx\n``", "x"],
-		] as const) {
-			const { component } = markdown(source);
-			check(component, [expected]);
-			component.setText(source);
-			check(component, [expected]);
-			check(component, [expected], 80);
-		}
-	} finally { copy.cleanup(); }
-});
-
-// Mouse target identity and installation lifecycle.
 test("real mouse presses survive cached redraws and cancel when their target changes", () => {
 	const { tui, copy, enable } = setup();
 	const { component, state } = markdown(blockA);
@@ -164,45 +138,43 @@ test("real mouse presses survive cached redraws and cancel when their target cha
 			assert.equal(readMarkdownCopyState(component).pressed, true);
 		};
 		press();
-		check(component, [textA]);
-		assert.equal(readMarkdownCopyState(component).pressed, true);
+		assert.equal(check(component, [textA]).state.pressed, true);
 		initTheme("light", false);
 		tui.invalidate();
-		check(component, [textA]);
-		assert.equal(readMarkdownCopyState(component).pressed, true, "color changes do not change the target");
+		assert.equal(check(component, [textA]).state.pressed, true);
 		component.setText(blockB);
 		check(component, [textB]);
 		assert.equal(readMarkdownCopyState(component).pressed, false);
 		assert.equal(target.handleMouse({ ...event, type: "release" }), undefined);
 		component.setText(blockA);
 		check(component, [textA]);
-		press();
-		enable(false);
-		enable(true);
-		check(component, [textA]);
-		assert.equal(readMarkdownCopyState(component).pressed, false);
-		press();
-		state.isStreaming = true;
-		component.setText(blockA);
-		check(component, []);
-		state.isStreaming = false;
-		component.setText(blockA);
-		check(component, [textA]);
-		assert.equal(readMarkdownCopyState(component).pressed, false);
-		press();
-		target.handleMouse({ ...event, type: "drag", screenX: event.screenX + 10 });
-		assert.equal(readMarkdownCopyState(component).pressed, false);
-		assert.equal(target.handleMouse({ ...event, type: "release" }), undefined);
-		press();
-		component.render(7);
-		check(component, [textA]);
-		assert.equal(readMarkdownCopyState(component).pressed, false);
+		for (const cancel of [
+			() => { enable(false); enable(true); },
+			() => {
+				state.isStreaming = true;
+				component.setText(blockA);
+				check(component, []);
+				state.isStreaming = false;
+				component.setText(blockA);
+			},
+			() => target.handleMouse({ ...event, type: "drag", screenX: event.screenX + 10 }),
+			() => component.render(7),
+		]) {
+			press();
+			cancel();
+			assert.equal(check(component, [textA]).state.pressed, false);
+			assert.equal(target.handleMouse({ ...event, type: "release" }), undefined);
+		}
 	} finally { copy.cleanup(); initTheme("dark", false); }
 });
 
 test("cleanup leaves a later render wrapper intact and a new installation owns fresh state", () => {
 	const originalRender = Markdown.prototype.render;
+	const originalUser = UserMessageComponent.prototype.render;
 	const { tui, copy } = setup();
+	const patchedUser = UserMessageComponent.prototype.render;
+	const outerUser = function (this: UserMessageComponent, width: number) { return patchedUser.call(this, width); };
+	UserMessageComponent.prototype.render = outerUser;
 	const { component } = markdown(blockA + "\n\n" + blockA);
 	tui.addChild(component);
 	const installedRender = Markdown.prototype.render;
@@ -212,15 +184,19 @@ test("cleanup leaves a later render wrapper intact and a new installation owns f
 		check(component, [textA, textA]);
 		copy.cleanup();
 		assert.equal(Markdown.prototype.render, outerRender);
+		assert.equal(UserMessageComponent.prototype.render, outerUser);
+		assert.ok(new UserMessageComponent("hello").render(40).every((line) => !line.includes("[Copy]")));
 		assert.ok(component.render(60).every((line) => !line.includes("[Copy]") && !line.includes("\x1b_open-tui:")));
 		const next = installCopyButtons({ getTui: () => tui, getTheme: () => theme, isEnabled: () => true });
 		try {
 			check(component, [textA, textA]);
 			copy.cleanup();
 			check(component, [textA, textA]);
+			assert.equal(new UserMessageComponent("hello").render(40).filter((line) => line.includes("[Copy]")).length, 1);
 		} finally { next.cleanup(); }
 	} finally {
 		copy.cleanup();
 		Markdown.prototype.render = originalRender;
+		UserMessageComponent.prototype.render = originalUser;
 	}
 });

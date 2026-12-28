@@ -9,7 +9,7 @@ import {
 import {
 	callDetail, extractEditDiffStats, genericDetail, getCompactRendererMeta, LIVE_TAIL_LINES, tailResultLines, toolLabel,
 } from "./tool-view.ts";
-import { sanitizeStatus } from "./utils.ts";
+import { patchMethod, sanitizeStatus } from "./utils.ts";
 
 const PATCH_KEY = Symbol.for("pi-open-tui.tool-group");
 const IMAGE_BLOCK = Symbol("image");
@@ -343,6 +343,7 @@ interface GroupingOptions {
 	isAgentWorking(): boolean;
 	getToolsExpanded(): boolean;
 	getThinkingPeekLines?: () => number;
+	pulseIntervalMs?: number;
 }
 
 function hasVisibleHiddenLabel(node: Fields | undefined, peekLines: number): boolean {
@@ -421,17 +422,6 @@ function groupClock() {
 		last = ref;
 		count = tools.length;
 		return formatElapsedCompact(Math.max(0, (end ?? now) - start));
-	};
-}
-
-function patchMethod<T extends object, K extends keyof T>(target: T, key: K, value: T[K]): () => void {
-	const had = Object.prototype.hasOwnProperty.call(target, key);
-	const original = target[key];
-	target[key] = value;
-	return () => {
-		if (target[key] !== value) return;
-		if (had) target[key] = original;
-		else Reflect.deleteProperty(target, key);
 	};
 }
 
@@ -602,7 +592,7 @@ export function installToolGrouping(options: GroupingOptions) {
 				timer = setInterval(() => {
 					bright = !bright;
 					options.getTui()?.requestRender();
-				}, 1000);
+				}, options.pulseIntervalMs ?? 1000);
 				timer.unref?.();
 			} else if (!live && timer) {
 				clearInterval(timer);

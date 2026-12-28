@@ -17,9 +17,11 @@ export class GitStatusRefresher {
 	private generation = 0;
 	private lastStarted = -Infinity;
 	private readonly onRefresh: (git: GitStatus) => void;
+	private readonly intervalMs: number;
 
-	constructor(onRefresh: (git: GitStatus) => void) {
+	constructor(onRefresh: (git: GitStatus) => void, intervalMs = GIT_REFRESH_INTERVAL_MS) {
 		this.onRefresh = onRefresh;
+		this.intervalMs = intervalMs;
 	}
 
 	request(cwd: string, options: GitReadOptions, immediate = false): void {
@@ -57,7 +59,7 @@ export class GitStatusRefresher {
 		if (this.inFlight || !this.pending) return;
 		const delay = this.pending.immediate
 			? 0
-			: Math.max(0, GIT_REFRESH_INTERVAL_MS - (performance.now() - this.lastStarted));
+			: Math.max(0, this.intervalMs - (performance.now() - this.lastStarted));
 		if (delay === 0) {
 			this.clearTimer();
 			void this.refresh();

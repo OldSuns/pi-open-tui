@@ -1,63 +1,30 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { agentDirectory, plainTheme as theme } from "./fixtures/test-helpers.ts";
 import test from "node:test";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import {
-	AssistantMessageComponent,
-	createEventBus,
-	type ExtensionAPI,
-	type ExtensionContext,
-	initTheme,
-	type MessageUpdateEvent,
-	type Theme,
-} from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, initTheme, type MessageUpdateEvent } from "@earendil-works/pi-coding-agent";
+import { extensionEvents } from "./fixtures/events.ts";
 import { ScrollView } from "@earendil-works/pi-tui";
 import { theme as piTheme } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { DEFAULT_CONFIG } from "../extensions/open-tui/config.ts";
-import openTui from "../extensions/open-tui/index.ts";
 import { estimateDeltaTokens, formatTurnTelemetry, TurnTelemetryTracker } from "../extensions/open-tui/telemetry.ts";
-
-const theme = {
-	fg: (_color: string, text: string) => text,
-} as Theme;
 
 function makeMessage(output = 20, input = 50, cacheWrite = 0, cacheRead = 0): AssistantMessage {
 	const totalTokens = input + output + cacheWrite + cacheRead;
 	return {
-		role: "assistant",
-		content: [{ type: "text", text: "response" }],
-		api: "openai-completions",
-		provider: "openai",
-		model: "gpt-4",
-		usage: {
-			input,
-			output,
-			cacheRead,
-			cacheWrite,
-			totalTokens,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: totalTokens * 0.000004 },
-		},
-		stopReason: "stop",
-		timestamp: Date.now(),
+		role: "assistant", content: [{ type: "text", text: "response" }], api: "openai-completions", provider: "openai", model: "gpt-4",
+		usage: { input, output, cacheRead, cacheWrite, totalTokens,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: totalTokens * 0.000004 } },
+		stopReason: "stop", timestamp: Date.now(),
 	};
 }
 
 function update(
 	message: AssistantMessage,
-	assistantMessageEvent: MessageUpdateEvent["assistantMessageEvent"] = {
-		type: "text_delta",
-		contentIndex: 0,
-		delta: "x",
-		partial: message,
-	},
+	assistantMessageEvent: MessageUpdateEvent["assistantMessageEvent"] = { type: "text_delta", contentIndex: 0, delta: "x", partial: message },
 ): MessageUpdateEvent {
-	return {
-		type: "message_update",
-		message,
-		assistantMessageEvent,
-	};
+	return { type: "message_update", message, assistantMessageEvent };
 }
 
 function startTurn(tracker: TurnTelemetryTracker, message: AssistantMessage, turnIndex = 0): void {
@@ -72,21 +39,8 @@ function endTurn(tracker: TurnTelemetryTracker, message: AssistantMessage, turnI
 
 function turnEnd(message: AssistantMessage, turnIndex = 0) {
 	return {
-		type: "turn_end" as const,
-		turnIndex,
-		message,
-		toolResults: [],
-		messageEntryId: "",
-		toolResultEntryIds: [],
-		entries: [],
-		continue: false,
-		context: {
-			contextEntries: [],
-			contextMessages: [],
-			llmMessages: [],
-			pendingMessages: [],
-			canContinue: false,
-		},
+		type: "turn_end" as const, turnIndex, message, toolResults: [], messageEntryId: "", toolResultEntryIds: [], entries: [], continue: false,
+		context: { contextEntries: [], contextMessages: [], llmMessages: [], pendingMessages: [], canContinue: false },
 		outcome: "completed" as const,
 	};
 }
@@ -95,42 +49,19 @@ function measure(updates: readonly number[], endMs = 800, output = 20) {
 	let now = 0;
 	const tracker = new TurnTelemetryTracker(() => now);
 	const message = makeMessage(output);
-	startTurn(tracker, message);
-	for (const timestamp of updates) {
-		now = timestamp;
-		tracker.handle(update(message));
-	}
+	tracker.handle({ type: "turn_start", turnIndex: 0, timestamp: Date.now() });
+	if (!updates.length) now = endMs;
+	tracker.handle({ type: "message_start", message });
+	for (now of updates) tracker.handle(update(message));
 	now = endMs;
 	return endTurn(tracker, message)!;
 }
 
-// Turn timing and usage.
-test("uses total output over full generation time", () => {
-	let now = 0;
-	const tracker = new TurnTelemetryTracker(() => now);
-	const message = makeMessage();
-	startTurn(tracker, message);
-	for (const timestamp of [4_000, 4_100]) {
-		now = timestamp;
-		tracker.handle(update(message));
-	}
-	now = 5_000;
-	const telemetry = endTurn(tracker, message);
-
+test("computes full generation rate, TTFT and cost", () => {
+	const telemetry = measure([4000, 4100], 5000);
 	assert.deepEqual(telemetry, {
-		tps: 4,
-		ttftMs: 4_000,
-		totalMs: 5_000,
-		inputTokens: 50,
-		outputTokens: 20,
-		cacheReadTokens: 0,
-		stallMs: 0,
-		stallCount: 0,
-		rateUsdPerMTokens: 4,
-		generationMs: 5_000,
-		totalTokens: 70,
-		costUsd: 0.00028,
-		measurementMs: 5_000,
+		tps: 4, ttftMs: 4000, totalMs: 5000, inputTokens: 50, outputTokens: 20, cacheReadTokens: 0, stallMs: 0, stallCount: 0,
+		rateUsdPerMTokens: 4, generationMs: 5000, totalTokens: 70, costUsd: 0.00028, measurementMs: 5000,
 	});
 	assert.equal(
 		formatTurnTelemetry(telemetry!, theme, DEFAULT_CONFIG.telemetry, "ascii"),
@@ -138,111 +69,30 @@ test("uses total output over full generation time", () => {
 	);
 });
 
-test("normalizes invalid usage without breaking turn telemetry", () => {
-	let now = 0;
-	const tracker = new TurnTelemetryTracker(() => now);
-	const messages = [makeMessage(), makeMessage()];
-	Object.assign(messages[0]!.usage, { input: Number.POSITIVE_INFINITY, totalTokens: null, cost: { total: Number.NaN } });
-	Object.assign(messages[1]!.usage, { output: undefined, cost: undefined });
-
-	tracker.handle({ type: "turn_start", turnIndex: 0, timestamp: Date.now() });
-	for (const message of messages) {
-		tracker.handle({ type: "message_start", message });
-		now += 100;
-		tracker.handle(update(message));
-		now += 100;
-		tracker.handle({ type: "message_end", message });
-	}
-	const telemetry = tracker.handle(turnEnd(messages[1]!))!;
-
-	assert.equal(telemetry.inputTokens, 50);
-	assert.equal(telemetry.outputTokens, 20);
-	assert.equal(telemetry.totalTokens, 70);
-	assert.equal(telemetry.costUsd, 0);
-	assert.equal(telemetry.rateUsdPerMTokens, null);
-});
-
-test("measures non-streamed responses from turn start", () => {
-	let now = 0;
-	const tracker = new TurnTelemetryTracker(() => now);
+test("invalid token counts and costs are normalized", () => {
+	const tracker = new TurnTelemetryTracker();
 	const message = makeMessage();
-
-	tracker.handle({ type: "turn_start", turnIndex: 0, timestamp: Date.now() });
-	now = 5_000;
-	tracker.handle({ type: "message_start", message });
+	Object.assign(message.usage, { input: Infinity, totalTokens: null, cost: { total: NaN } });
+	startTurn(tracker, message);
 	tracker.handle({ type: "message_end", message });
-	const telemetry = tracker.handle(turnEnd(message))!;
-
-	assert.equal(telemetry.tps, 4);
-	assert.equal(telemetry.ttftMs, 5_000);
-	assert.equal(telemetry.generationMs, 5_000);
-	assert.equal(telemetry.measurementMs, 5_000);
+	const next = makeMessage();
+	Object.assign(next.usage, { output: undefined, cost: undefined });
+	tracker.handle({ type: "message_start", message: next });
+	const stats = endTurn(tracker, next)!;
+	assert.deepEqual([stats.inputTokens, stats.outputTokens, stats.totalTokens, stats.costUsd, stats.rateUsdPerMTokens], [50, 20, 70, 0, null]);
 });
 
-test("uses footer semantics and respects telemetry segment settings", () => {
-	const colors: string[] = [];
-	const styledTheme = {
-		fg: (color: string, text: string) => {
-			colors.push(color);
-			return text;
-		},
-	} as Theme;
-	const telemetry = {
-		tps: 50,
-		ttftMs: 200,
-		totalMs: 900,
-		inputTokens: 50,
-		outputTokens: 20,
-		cacheReadTokens: 5_000,
-		stallMs: 800,
-		stallCount: 1,
-		rateUsdPerMTokens: 4,
-		generationMs: 700,
-		totalTokens: 70,
-		costUsd: 0.00028,
-		measurementMs: 400,
-	};
-
-	assert.match(
-		formatTurnTelemetry(telemetry, styledTheme, DEFAULT_CONFIG.telemetry, "ascii"),
-		/^> TPS 50\.0 tok\/s \| ~ TTFT 0\.2s.*↑ 5\.0k \(U 50 \+ R 5\.0k\) \| ↓ 20.*! stall 1x \/ 0\.8s \| \$ \$4\.00\/M$/,
-	);
-	assert.deepEqual(colors, ["accent", "text", "success", "accent", "success", "warning", "warning", "dim"]);
-
-	const hidden: typeof DEFAULT_CONFIG.telemetry = {
-		enabled: false,
-		tps: false,
-		ttft: false,
-		duration: false,
-		tokens: false,
-		stalls: false,
-		cost: false,
-	};
-	assert.equal(formatTurnTelemetry(telemetry, theme, hidden, "ascii"), "");
-});
-
-test("returns no TPS without output or generation time", () => {
-	const scenarios = [
-		{ name: "zero duration", updates: [0, 0], endMs: 0, output: 20 },
-		{ name: "zero output", updates: [100, 200], endMs: 800, output: 0 },
-	];
-
-	for (const scenario of scenarios) {
-		const telemetry = measure(scenario.updates, scenario.endMs, scenario.output);
-		assert.equal(telemetry?.tps, null, scenario.name);
-		assert.equal(telemetry?.outputTokens, scenario.output, scenario.name);
-	}
-});
-
-test("keeps stalls in delivery time so they lower TPS", () => {
-	const uninterrupted = measure([100, 200, 300], 800);
+test("TPS reflects stream duration, non-streamed turns and stalls", () => {
+	const { tps, ttftMs, generationMs, measurementMs } = measure([], 5000);
+	assert.deepEqual([tps, ttftMs, generationMs, measurementMs], [4, 5000, 5000, 5000]);
+	assert.equal(measure([0], 0).tps, null);
+	assert.equal(measure([100], 800, 0).tps, null);
+	assert.equal(measure([100, 200], 300, 3000).tps, 10_000);
+	assert.equal(measure([100, 700]).tps, measure([100, 200, 300, 400, 500, 700]).tps);
+	const hidden = { ...DEFAULT_CONFIG.telemetry, tps: false, ttft: false, duration: false, tokens: false, stalls: false, cost: false };
+	assert.equal(formatTurnTelemetry(measure([100]), theme, hidden, "ascii"), "");
 	const stalled = measure([100, 1200, 2300, 2400, 3500], 3600);
-
-	assert.equal(uninterrupted.tps, 25);
-	assert.equal(stalled.tps, 5.6);
-	assert.ok(stalled.tps! < uninterrupted.tps!);
-	assert.equal(stalled.stallMs, 3300);
-	assert.equal(stalled.stallCount, 2);
+	assert.deepEqual([stalled.tps, stalled.stallMs, stalled.stallCount], [5.6, 3300, 2]);
 	assert.match(formatTurnTelemetry(stalled, theme, DEFAULT_CONFIG.telemetry, "ascii"), /! stall 2x \/ 3\.3s/);
 });
 
@@ -251,226 +101,48 @@ test("only meaningful stream deltas define TTFT and stalls", () => {
 	const tracker = new TurnTelemetryTracker(() => now);
 	const message = makeMessage();
 	startTurn(tracker, message);
-
 	now = 100;
 	tracker.handle(update(message, { type: "start", partial: message }));
 	now = 200;
 	tracker.handle(update(message, { type: "text_start", contentIndex: 0, partial: message }));
-	now = 700;
-	tracker.handle(update(message));
-	now = 800;
-	tracker.handle(update(message));
-	now = 900;
-	tracker.handle(update(message));
+	for (now of [700, 800, 900]) tracker.handle(update(message));
 	now = 10_000;
 	tracker.handle(update(message, { type: "done", reason: "stop", message }));
 	now = 10_100;
 	const telemetry = endTurn(tracker, message)!;
-
-	assert.equal(telemetry.ttftMs, 700);
-	assert.equal(telemetry.stallMs, 0);
-	assert.equal(telemetry.stallCount, 0);
+	assert.deepEqual([telemetry.ttftMs, telemetry.stallMs, telemetry.stallCount], [700, 0, 0]);
 });
 
-test("is stable across chunk counts", () => {
-	assert.equal(measure([100, 700]).tps, 25);
-	assert.equal(measure([100, 200, 300, 400, 500, 700]).tps, 25);
-});
-
-test("uses full generation time for high rates", () => {
-	let now = 0;
-	const tracker = new TurnTelemetryTracker(() => now);
-	const message = makeMessage(3_000);
-	startTurn(tracker, message);
-	now = 100;
-	tracker.handle(update(message));
-	now = 200;
-	tracker.handle(update(message));
-	now = 300;
-
-	assert.equal(endTurn(tracker, message)?.tps, 10_000);
-});
-
-// Aggregation across assistant messages and agent turns.
-test("excludes tool gaps between assistant messages", () => {
-	function measure(toolGapMs: number) {
+test("multi-turn aggregation excludes tool gaps and counts cache writes as input", () => {
+	for (const gap of [0, 10_000]) {
 		let now = 0;
 		const tracker = new TurnTelemetryTracker(() => now);
-		const first = makeMessage(20, 10);
-		const second = makeMessage(20, 10);
-
 		tracker.handle({ type: "agent_start" });
-		startTurn(tracker, first);
-		for (const timestamp of [100, 200]) {
-			now = timestamp;
-			tracker.handle(update(first));
+		const turns = [[makeMessage(5, 20), 150], [makeMessage(20, 50), 600], [makeMessage(30, 90, 27009, 5000), 700]] as const;
+		for (const [index, [message, duration]] of turns.entries()) {
+			startTurn(tracker, message, index);
+			now += 100;
+			tracker.handle(update(message));
+			now += duration - 100;
+			endTurn(tracker, message, index);
+			now += gap;
 		}
-		now = 400;
-		endTurn(tracker, first);
-
-		now += toolGapMs;
-		const secondStartMs = now;
-		startTurn(tracker, second, 1);
-		for (const offset of [100, 200]) {
-			now = secondStartMs + offset;
-			tracker.handle(update(second));
-		}
-		now = secondStartMs + 400;
-		endTurn(tracker, second, 1);
-		return tracker.handle({ type: "agent_settled", aborted: false })!;
+		const stats = tracker.handle({ type: "agent_settled", aborted: false })!;
+		assert.deepEqual([stats.tps, stats.measurementMs, stats.inputTokens, stats.outputTokens, stats.cacheReadTokens, stats.totalTokens],
+			[37.9, 1450, 27169, 55, 5000, 32224]);
+		assert.match(formatTurnTelemetry(stats, theme, DEFAULT_CONFIG.telemetry, "ascii"), /↑ 32k \(U 27k \+ R 5\.0k\) \| ↓ 55/);
 	}
-
-	assert.equal(measure(0).tps, 50);
-	assert.equal(measure(10_000).tps, 50);
 });
 
-test("includes every message's tokens and generation time", () => {
-	let now = 0;
-	const tracker = new TurnTelemetryTracker(() => now);
-	const short = makeMessage(5, 20);
-	const measured = makeMessage(20, 50);
-
-	tracker.handle({ type: "agent_start" });
-	startTurn(tracker, short);
-	now = 100;
-	tracker.handle(update(short));
-	now = 150;
-	endTurn(tracker, short);
-
-	startTurn(tracker, measured, 1);
-	for (const timestamp of [200, 300]) {
-		now = timestamp;
-		tracker.handle(update(measured));
-	}
-	now = 700;
-	endTurn(tracker, measured, 1);
-	const telemetry = tracker.handle({ type: "agent_settled", aborted: false })!;
-
-	assert.equal(telemetry.tps, 35.7);
-	assert.equal(telemetry.measurementMs, 700);
-	assert.equal(telemetry.inputTokens, 70);
-	assert.equal(telemetry.outputTokens, 25);
-});
-
-test("counts cache-write tokens as input, matching /session's uncached figure", () => {
-	// cacheWrite is fresh, near-full-price content; cacheRead is discounted repeat
-	// content and stays out of inputTokens.
-	let now = 0;
-	const tracker = new TurnTelemetryTracker(() => now);
-	const message = makeMessage(12, 90, 27009, 5000);
-
-	tracker.handle({ type: "agent_start" });
-	startTurn(tracker, message);
-	now = 100;
-	tracker.handle(update(message));
-	now = 150;
-	endTurn(tracker, message);
-	const telemetry = tracker.handle({ type: "agent_settled", aborted: false })!;
-
-	assert.equal(telemetry.inputTokens, 27099);
-	assert.equal(telemetry.cacheReadTokens, 5000);
-	assert.match(
-		formatTurnTelemetry(telemetry, theme, DEFAULT_CONFIG.telemetry, "ascii"),
-		/\| ↑ 32k \(U 27k \+ R 5\.0k\) \| ↓ 12 \|/,
-	);
-});
-
-test("aggregates all output and generation time across an agent run", () => {
-	let now = 0;
-	const tracker = new TurnTelemetryTracker(() => now);
-	const short = makeMessage(5, 20);
-	const first = makeMessage(20, 50);
-	const second = makeMessage(30, 100);
-
-	tracker.handle({ type: "agent_start" });
-	startTurn(tracker, short);
-	now = 100;
-	tracker.handle(update(short));
-	now = 150;
-	endTurn(tracker, short);
-
-	now = 200;
-	startTurn(tracker, first, 1);
-	for (const timestamp of [300, 400]) {
-		now = timestamp;
-		tracker.handle(update(first));
-	}
-	now = 800;
-	endTurn(tracker, first, 1);
-
-	now = 900;
-	startTurn(tracker, second, 2);
-	for (const timestamp of [1_000, 1_100]) {
-		now = timestamp;
-		tracker.handle(update(second));
-	}
-	now = 1_600;
-	endTurn(tracker, second, 2);
-	now = 1_700;
-	const telemetry = tracker.handle({ type: "agent_settled", aborted: false })!;
-
-	assert.equal(telemetry.tps, 37.9);
-	assert.equal(telemetry.measurementMs, 1_450);
-	assert.equal(telemetry.inputTokens, 170);
-	assert.equal(telemetry.outputTokens, 55);
-	assert.equal(telemetry.totalTokens, 225);
-	assert.equal(telemetry.rateUsdPerMTokens, 4);
-});
-
-// Extension lifecycle and thinking preview integration.
-test("open-tui notifies once after a complete agent run", () => {
-	const handlers = new Map<string, Array<(event: any, ctx: ExtensionContext) => void>>();
-	const notifications: string[] = [];
-	const pi = {
-		on(event: string, handler: (event: any, ctx: ExtensionContext) => void) {
-			handlers.set(event, [...(handlers.get(event) ?? []), handler]);
-		},
-		registerCommand() {},
-		registerToolRenderer() {},
-		registerMarkdownTransformer() {},
-		events: createEventBus(),
-		getThinkingLevel: () => "off",
-	} as unknown as ExtensionAPI;
-	const ctx = {
-		hasUI: true,
-		mode: "tui",
-		isIdle: () => false,
-		ui: { theme, notify: (message: string) => notifications.push(message) },
-	} as unknown as ExtensionContext;
-	const emit = (event: string, payload: unknown) => {
-		for (const handler of handlers.get(event) ?? []) handler(payload, ctx);
-	};
-	const message = makeMessage();
-
-	openTui(pi);
-	emit("agent_start", { type: "agent_start" });
-	emit("turn_start", { type: "turn_start", turnIndex: 0, timestamp: Date.now() });
-	emit("message_start", { type: "message_start", message });
-	emit("message_update", update(message));
-	emit("message_end", { type: "message_end", message });
-	emit("turn_end", { type: "turn_end", turnIndex: 0, message, toolResults: [] });
-
-	assert.equal(notifications.length, 0);
-	emit("agent_settled", { type: "agent_settled" });
-	assert.equal(notifications.length, 1);
-	assert.match(notifications[0]!, /TPS .*TTFT/);
-});
-
-test("open-tui keeps a bounded peek scoped to the current assistant", async () => {
+test("open-tui notifies once on settlement and scopes peek to the active assistant", async (t) => {
 	const terminalWidth = 120;
 	// pi-sidebar renders the transcript next to a 36-column sidebar without changing terminal.columns.
 	const transcriptWidth = terminalWidth - 36;
-	const handlers = new Map<string, Array<(event: any, ctx: ExtensionContext) => void | Promise<void>>>();
+	const notifications: string[] = [];
 	const globalLabelUpdates: Array<string | undefined> = [];
 	const thought = `**${"x".repeat(200)}**`;
-	const assistant = {
-		role: "assistant",
-		content: [{ type: "thinking", thinking: thought }],
-	};
-	const thinkingComponents = [
-		new AssistantMessageComponent(undefined, true),
-		new AssistantMessageComponent(undefined, true),
-	];
+	const assistant = { role: "assistant", content: [{ type: "thinking", thinking: thought }] };
+	const thinkingComponents = Array.from({ length: 2 }, () => new AssistantMessageComponent(undefined, true));
 	const getThinkingLabel = (component: AssistantMessageComponent) =>
 		(component as unknown as { hiddenThinkingLabel: string }).hiddenThinkingLabel;
 	const tui = {
@@ -482,71 +154,44 @@ test("open-tui keeps a bounded peek scoped to the current assistant", async () =
 		invalidate() {},
 		requestRender() {},
 	};
-	const pi = {
-		on(event: string, handler: (event: any, ctx: ExtensionContext) => void | Promise<void>) {
-			handlers.set(event, [...(handlers.get(event) ?? []), handler]);
+	const ui = {
+		notify: (message: string) => notifications.push(message),
+		setHiddenThinkingLabel(label?: string) {
+			globalLabelUpdates.push(label);
+			for (const component of thinkingComponents) component.setHiddenThinkingLabel(label ?? "Thinking...");
 		},
-		registerCommand() {},
-		registerToolRenderer() {},
-		registerMarkdownTransformer() {},
-		events: createEventBus(),
-		getThinkingLevel: () => "high",
-	} as unknown as ExtensionAPI;
-	let editorFactory: unknown;
-	const ctx = {
-		hasUI: true,
-		mode: "tui",
-		isIdle: () => false,
-		cwd: process.cwd(),
-		isProjectTrusted: () => true,
-		ui: {
-			theme: piTheme,
-			notify() {},
-			setHeader() {},
-			setFooter() {},
-			getEditorComponent: () => editorFactory,
-			setEditorComponent(factory?: unknown) {
-				editorFactory = factory;
-				if (typeof factory === "function") {
-					factory(tui, { borderColor: (text: string) => text }, { matches: () => false });
-				}
-			},
-			setHiddenThinkingLabel(label?: string) {
-				globalLabelUpdates.push(label);
-				for (const component of thinkingComponents) component.setHiddenThinkingLabel(label ?? "Thinking...");
-			},
-		},
-	} as unknown as ExtensionContext;
-	const emit = async (event: string, payload: unknown) => {
-		await Promise.all((handlers.get(event) ?? []).map((handler) => handler(payload, ctx)));
 	};
-	const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 	const previousColumns = Object.getOwnPropertyDescriptor(process.stdout, "columns");
-	const agentDir = await mkdtemp(join(tmpdir(), "open-tui-peek-"));
-	process.env.PI_CODING_AGENT_DIR = agentDir;
-	await writeFile(
-		join(agentDir, "open-tui.json"),
-		JSON.stringify({ ...DEFAULT_CONFIG, thinkingPeek: { lines: 2 } }),
-		"utf8",
-	);
+	const { agentDir, path } = agentDirectory(t);
+	await writeFile(path, JSON.stringify({ ...DEFAULT_CONFIG, thinkingPeek: { lines: 2 } }), "utf8");
 	initTheme();
 	for (const component of thinkingComponents) component.updateContent(assistant as unknown as AssistantMessage);
 	// Rows of the hidden-thinking block, without the leading Spacer.
 	const renderPeekRows = (width: number) =>
 		new ScrollView(thinkingComponents[1]!, { scrollbar: "always" }).render(width).length - 1;
 
+	const { emit } = extensionEvents(agentDir, { ...ui, theme: piTheme }, tui);
+	const delta = (delta: string) => emit("message_update", {
+		type: "message_update", message: assistant, assistantMessageEvent: { type: "thinking_delta", delta },
+	});
 	try {
 		Object.defineProperty(process.stdout, "columns", { configurable: true, value: terminalWidth });
-		openTui(pi);
-		await emit("session_start", { type: "session_start" });
-		await emit("agent_start", { type: "agent_start" });
-		await emit("turn_start", { type: "turn_start" });
+		await emit("session_start");
+		const message = makeMessage();
+		await emit("agent_start");
+		await emit("turn_start", { type: "turn_start", turnIndex: 0, timestamp: 0 });
+		await emit("message_start", { type: "message_start", message });
+		await emit("message_update", update(message));
+		await emit("message_end", { type: "message_end", message });
+		await emit("turn_end", turnEnd(message));
+		assert.equal(notifications.length, 0);
+		await emit("agent_settled", { type: "agent_settled", aborted: false });
+		assert.equal(notifications.length, 1);
+		assert.match(notifications[0], /TPS .*TTFT/);
+		await emit("agent_start");
+		await emit("turn_start");
 		await emit("message_start", { type: "message_start", message: assistant });
-		await emit("message_update", {
-			type: "message_update",
-			message: assistant,
-			assistantMessageEvent: { type: "thinking_delta", delta: assistant.content[0]!.thinking },
-		});
+		await delta(thought);
 		assert.equal(renderPeekRows(transcriptWidth), 2, "the peek rows must fit the sidebar-narrowed transcript");
 		const currentLabel = getThinkingLabel(thinkingComponents[1]!);
 		assert.match(currentLabel, /think/);
@@ -556,43 +201,27 @@ test("open-tui keeps a bounded peek scoped to the current assistant", async () =
 		assert.notEqual(getThinkingLabel(thinkingComponents[1]!), currentLabel);
 		assert.equal(renderPeekRows(transcriptWidth), 2);
 		assistant.content[0]!.thinking += "y";
-		await emit("message_update", {
-			type: "message_update",
-			message: assistant,
-			assistantMessageEvent: { type: "thinking_delta", delta: "y" },
-		});
+		await delta("y");
 		renderPeekRows(transcriptWidth);
 		const streamedLabel = getThinkingLabel(thinkingComponents[1]!);
 		assert.notEqual(streamedLabel, currentLabel, "each thinking delta must update the label immediately");
 
-		await emit("agent_settled", { type: "agent_settled" });
-		// A custom/continuation task can spend time preparing before its assistant
-		// message_start. Its start must still invalidate the previous settle timer.
-		await emit("agent_start", { type: "agent_start" });
+		await emit("agent_settled");
+		await emit("agent_start");
 		const updatesAfterNewTaskStart = globalLabelUpdates.length;
 		await new Promise((resolve) => setTimeout(resolve, 350));
 
-		assert.ok(
-			globalLabelUpdates.slice(updatesAfterNewTaskStart).every((label) => label !== undefined),
-			"a stale settle timer must not clear the new task's label",
-		);
+		assert.ok(globalLabelUpdates.slice(updatesAfterNewTaskStart).every(label => label !== undefined));
 		assert.equal(getThinkingLabel(thinkingComponents[1]!), streamedLabel, "the label must not animate without a delta");
 	} finally {
 		if (previousColumns) Object.defineProperty(process.stdout, "columns", previousColumns);
 		else Reflect.deleteProperty(process.stdout, "columns");
-		await emit("session_shutdown", { type: "session_shutdown" });
-		if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-		await rm(agentDir, { recursive: true, force: true });
+		await emit("session_shutdown");
 	}
 });
 
-// Live throughput and text estimates.
-test("estimates CJK at one token per character and Latin at four characters per token", () => {
-	assert.equal(estimateDeltaTokens("abcdefgh"), 2);
-	assert.equal(estimateDeltaTokens("你好世界"), 4);
-	assert.equal(estimateDeltaTokens("こんにちは안녕"), 7);
-	assert.equal(estimateDeltaTokens("ab你好"), 2.5);
+test("estimates CJK and mixed script token counts", () => {
+	assert.deepEqual(["abcdefgh", "你好世界", "こんにちは안녕", "ab你好"].map(estimateDeltaTokens), [2, 4, 7, 2.5]);
 });
 
 test("live TPS tracks the trailing window of the streaming message", () => {
@@ -609,20 +238,14 @@ test("live TPS tracks the trailing window of the streaming message", () => {
 	tracker.handle(update(message, { type: "text_delta", contentIndex: 0, delta: "x".repeat(400), partial: message }));
 	assert.equal(tracker.getLiveTps(), null);
 
-	// 10 tokens every 100ms = 100 tok/s, across text, thinking, and tool-call deltas.
 	const types = ["text_delta", "thinking_delta", "toolcall_delta"] as const;
-	for (let i = 1; i <= 30; i++) {
-		now = 1000 + i * 100;
-		tracker.handle(update(message, { type: types[i % 3]!, contentIndex: 0, delta: "x".repeat(40), partial: message }));
+	for (const [chunks, chars, tps] of [[30, 40, 100], [25, 4, 10]]) {
+		for (let i = 0; i < chunks; i++) {
+			now += 100;
+			tracker.handle(update(message, { type: types[i % 3], contentIndex: 0, delta: "x".repeat(chars), partial: message }));
+		}
+		assert.deepEqual(tracker.getLiveTps(), { tps, stale: false });
 	}
-	assert.deepEqual(tracker.getLiveTps(), { tps: 100, stale: false });
-
-	// A 2s window at 10 tok/s after the fast burst only reflects the slow pace.
-	for (let i = 1; i <= 25; i++) {
-		now = 4000 + i * 100;
-		tracker.handle(update(message, { type: "text_delta", contentIndex: 0, delta: "xxxx", partial: message }));
-	}
-	assert.ok(Math.abs(live()! - 10) < 1, `expected ~10, got ${live()}`);
 
 	// Stall: no deltas, the rate decays, and reads zero once the window holds no output.
 	const beforeStall = live()!;

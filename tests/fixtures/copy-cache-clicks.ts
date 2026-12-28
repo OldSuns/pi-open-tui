@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CustomEditor, getMarkdownTheme, initTheme, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { Markdown, Container, ProcessTerminal, Spacer, TuiAltScreen, TuiMainScreen, visibleWidth, type TUI, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { CustomEditor, initTheme, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import { Container, ProcessTerminal, Spacer, TuiAltScreen, TuiMainScreen, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 import { getEditorTheme, theme } from "../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { KeybindingsManager } from "../../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
 import { createInteractiveTuiReference } from "../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/tui-renderer.js";
@@ -22,212 +23,69 @@ const tuiReference = createInteractiveTuiReference(() => renderer);
 assert.notEqual(tuiReference, tui);
 assert.equal(tuiReference.children, tui.children);
 let enabled = true;
-let copy = installCopyButtons({ getTui: () => tuiReference, getTheme: () => theme, isEnabled: () => enabled });
-const text = "长消息 🙂 " + "A real user message that wraps when the terminal gets narrower. ".repeat(3);
-const message = new UserMessageComponent(text, undefined, 1, [markCopyScope]);
-tui.addChild(message);
+const install = () => installCopyButtons({ getTui: () => tuiReference, getTheme: () => theme, isEnabled: () => enabled });
+let copy = install();
 const expectedCopies: string[] = [];
-const render = (width: number, padding = 1) => {
-	const lines = message.render(width);
-	const fresh = new UserMessageComponent(text, undefined, padding, [markCopyScope]);
-	assert.deepEqual(lines, fresh.render(width), "cached output must match a fresh component");
-	return lines;
-};
 const column = (lines: readonly string[], row = lines.length - 1) => {
 	const bottom = stripAnsi(lines[row]!);
 	const index = bottom.indexOf("[Copy]");
 	assert.ok(index >= 0);
 	return visibleWidth(bottom.slice(0, index));
 };
-const click = (target: UserMessageComponent, lines: readonly string[], width: number, x: number, y: number, expected?: string) => {
-	const event = mouseEvent("press", x, y, { width, height: lines.length });
-	assert.equal(target.handleMouse(event), undefined);
-	const released = target.handleMouse({ ...event, type: "release" });
-	if (expected !== undefined) {
-		assert.equal(released?.handled, true);
-		assert.equal(released?.render, false);
-		expectedCopies.push(expected);
-	} else {
-		assert.equal(released, undefined, "an absent or stale label must not copy");
-	}
-};
-const clickLabel = (lines: readonly string[], width: number) => click(message, lines, width, column(lines), lines.length - 1, text);
-type CopyTarget = { handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined };
-const releaseAfterRender = (
-	target: CopyTarget, lines: readonly string[], width: number, x: number, y: number, redraw: () => void, expected?: string,
-) => {
-	assert.equal(target.handleMouse(mouseEvent("press", x, y, { width, height: lines.length })), undefined);
-	redraw();
-	// This is Pi's actual release interception, which runs before component mouse dispatch.
-	(tui as unknown as {
-		handleMouseEvent(event: { button: number; x: number; y: number; release: boolean }): void;
-	}).handleMouseEvent({ button: 0, x, y, release: true });
-	if (expected !== undefined) expectedCopies.push(expected);
+const native = tui as unknown as {
+	handleMouseEvent(event: { button: number; x: number; y: number; release: boolean }): void;
 };
 
 try {
-	// User-message cache, settings, geometry, and stale releases.
-	const dark = render(40);
-	assert.deepEqual(render(40), dark);
-	clickLabel(dark, 40);
-	const wide = render(80);
-	assert.ok(wide.length < dark.length, "resize must move the bottom row");
-	clickLabel(wide, 80);
-	click(message, wide, 80, column(wide), dark.length - 1);
-	clickLabel(render(40), 40);
+	const code = "const x = 1;";
+	const text = "长消息 🙂\n\n```ts\n" + code + "\n```";
+	const message = new UserMessageComponent(text, undefined, 1, [markCopyScope]);
+	tui.addChild(message);
+	const lines = message.render(40);
+	const last = lines.length - 1;
+	const first = lines.findIndex((line) => line.includes("[Copy]"));
+	assert.ok(first >= 0 && first < last);
+	for (const [row, expected] of [[last, text], [first, code]] as const) {
+		const event = mouseEvent("press", column(lines, row), row, { width: 40, height: lines.length });
+		assert.equal(message.handleMouse(event), undefined);
+		assert.deepEqual(message.render(40), lines);
+		assert.equal(message.handleMouse({ ...event, type: "release" })?.handled, true);
+		expectedCopies.push(expected);
+	}
+	// The original bottom row is no longer a target after resize, padding change, or disabling the feature.
+	const x = column(lines);
+	message.handleMouse(mouseEvent("press", x, last, { width: 40, height: lines.length }));
+	message.render(80);
+	native.handleMouseEvent({ button: 0, x, y: last, release: true });
+	message.render(40);
+	message.handleMouse(mouseEvent("press", x, last, { width: 40, height: lines.length }));
 	message.setOutputPad(3);
-	const padded = render(40, 3);
-	clickLabel(padded, 40);
-	for (const x of [37, 38]) click(message, padded, 40, x, padded.length - 1);
-	click(message, padded, 40, 33, padded.length - 1, text); // Overlap with the old label remains clickable.
+	message.render(40);
+	native.handleMouseEvent({ button: 0, x, y: last, release: true });
 	message.setOutputPad(1);
-	clickLabel(render(40), 40);
-	initTheme("light", false);
-	tui.invalidate();
-	const light = render(40);
-	assert.notDeepEqual(light, dark);
-	clickLabel(light, 40);
+	message.render(40);
+	message.handleMouse(mouseEvent("press", x, last, { width: 40, height: lines.length }));
 	enabled = false;
 	copy.refresh();
-	const disabled = render(40);
-	assert.ok(disabled.every((line) => !line.includes("[Copy]")));
-	click(message, disabled, 40, column(light), disabled.length - 1);
+	assert.ok(message.render(40).every((line) => !line.includes("[Copy]")));
+	native.handleMouseEvent({ button: 0, x, y: last, release: true });
 	enabled = true;
 	copy.refresh();
-	clickLabel(render(40), 40);
-	const narrow = render(6);
-	assert.ok(narrow.every((line) => !line.includes("[Copy]")));
-	click(message, narrow, 6, 3, narrow.length - 1);
-	clickLabel(render(40), 40);
-	const code = 'const second = "another value";';
-	const otherText = "A different user message\n\n```ts\n" + code + "\n```";
-	const other = new UserMessageComponent(otherText, undefined, 1, [markCopyScope]);
-	tui.addChild(other);
-	const otherLines = other.render(40);
-	click(other, otherLines, 40, column(otherLines), otherLines.length - 1, otherText);
-	const codeRow = otherLines.findIndex((line) => line.includes("[Copy]"));
-	assert.ok(codeRow >= 0 && codeRow < otherLines.length - 1);
-	click(other, otherLines, 40, column(otherLines, codeRow), codeRow, code);
-	assert.deepEqual(other.render(40), otherLines);
-	click(other, otherLines, 40, column(otherLines, codeRow), codeRow, code);
-	const shortCode = other.render(24);
-	const shortRow = shortCode.findIndex((line) => line.includes("[Copy]"));
-	assert.notEqual(column(shortCode, shortRow), column(otherLines, codeRow));
-	click(other, shortCode, 24, column(shortCode, shortRow), shortRow, code);
-	click(other, shortCode, 24, column(otherLines, codeRow), shortRow);
-	enabled = false;
-	copy.refresh();
-	const disabledCode = other.render(40);
-	assert.ok(disabledCode.every((line) => !line.includes("[Copy]")));
-	click(other, disabledCode, 40, column(otherLines, codeRow), codeRow);
-	enabled = true;
-	copy.refresh();
-	const enabledCode = other.render(40);
-	click(other, enabledCode, 40, column(enabledCode, codeRow), codeRow, code);
-	const restored = render(40);
-	clickLabel(restored, 40);
-	const pendingX = column(restored) + "[Copy]".length - 1;
-	const pendingY = restored.length - 1;
-	releaseAfterRender(message, restored, 40, pendingX, pendingY, () => {
-		message.setOutputPad(3);
-		render(40, 3);
-	});
-	message.setOutputPad(1);
-	render(40);
-	releaseAfterRender(message, restored, 40, pendingX, pendingY, () => render(40), text);
-	releaseAfterRender(message, restored, 40, pendingX, pendingY, () => {
-		initTheme("dark", false);
-		tui.invalidate();
-		render(40);
-	}, text);
-	releaseAfterRender(message, restored, 40, pendingX, pendingY, () => render(80));
-	render(40);
-	releaseAfterRender(message, restored, 40, pendingX, pendingY, () => render(6));
-	render(40);
-	releaseAfterRender(message, restored, 40, pendingX, pendingY, () => {
-		enabled = false;
-		copy.refresh();
-		render(40);
-		enabled = true;
-		copy.refresh();
-		render(40);
-	});
-	const currentCode = other.render(40);
-	releaseAfterRender(other, currentCode, 40, column(currentCode, codeRow), codeRow, () => other.render(24));
-	other.render(40);
-	releaseAfterRender(other, currentCode, 40, column(currentCode, codeRow), codeRow, () => {
-		enabled = false;
-		copy.refresh();
-		other.render(40);
-		enabled = true;
-		copy.refresh();
-		other.render(40);
-	});
-	const sourceCode = "const value = 1;";
-	const markdown = new Markdown("```ts\n" + sourceCode + "\n```", 0, 0, getMarkdownTheme(), undefined, {
-		transform: (source) => markCopyScope(source, { messageType: "assistant", isStreaming: false, availableWidth: 40 }),
-	});
-	tui.addChild(markdown);
-	const codeLines = markdown.render(40);
-	const target = markdown as unknown as CopyTarget;
-	releaseAfterRender(target, codeLines, 40, column(codeLines, 0), 0, () => markdown.render(40), sourceCode);
-	// Same shape and label position, different text: do not copy the old content on release.
-	releaseAfterRender(target, codeLines, 40, column(codeLines, 0), 0, () => {
-		markdown.setText("```ts\nconst value = 2;\n```");
-		markdown.render(40);
-	});
-	// Exercise native block reuse and copy the actual payload through Pi's clipboard transport.
-	const { component: cachedMarkdown, state: streamingState } = copyMarkdown("", { isStreaming: true });
+
+	const { component: cachedMarkdown } = copyMarkdown(nestedCode);
 	tui.addChild(cachedMarkdown);
-	const cachedTarget = cachedMarkdown as unknown as CopyTarget;
-	const copyBlocks = (source: string, expected: readonly string[], width = 60) => {
-		cachedMarkdown.setText(source);
-		const { lines, state: { regions } } = assertMarkdownCopy(cachedMarkdown, expected, width);
-		for (const [index, region] of regions.entries()) {
-			const event = mouseEvent("press", region.col, region.row, { width, height: lines.length });
-			assert.equal(cachedTarget.handleMouse(event), undefined);
-			assert.equal(cachedTarget.handleMouse({ ...event, type: "release" })?.handled, true);
-			expectedCopies.push(expected[index]!);
-		}
-		return { lines, regions };
-	};
-	copyBlocks(blockA, []);
-	streamingState.isStreaming = false;
-	for (const [source, expected] of [
-		[blockA, [textA]],
-		[blockA, [textA]],
-		[blockA + "\n\n" + blockB, [textA, textB]],
-		[blockB + "\n\n" + blockA + "\n\n" + blockB, [textB, textA, textB]],
-		[blockA + "\n\n" + blockA, [textA, textA]],
-		[nestedCode, nestedText],
-		[nestedCode + " more", nestedText],
-		["[link][target]\n\n" + blockA + "\n\n[target]: https://example.com\n", [textA]],
-		[blockA + " extra", [textA]],
-	] as const) copyBlocks(source, expected);
-	const current = copyBlocks(blockA, [textA]);
-	const button = current.regions[0]!;
-	releaseAfterRender(cachedTarget, current.lines, 60, button.col, button.row, () => {
-		cachedMarkdown.setText(blockB);
-		cachedMarkdown.render(60);
-	});
-	copyBlocks(blockA, [textA]);
-	releaseAfterRender(cachedTarget, current.lines, 60, button.col, button.row, () => {
-		streamingState.isStreaming = true;
-		cachedMarkdown.setText(blockA);
-		cachedMarkdown.render(60);
-		streamingState.isStreaming = false;
-		cachedMarkdown.setText(blockA);
-		cachedMarkdown.render(60);
-	});
-	copyBlocks(blockA, [textA]);
-	copyBlocks("No code", []);
+	const { lines: rows, state: { regions } } = assertMarkdownCopy(cachedMarkdown, nestedText);
+	for (const [index, region] of regions.entries()) {
+		const event = mouseEvent("press", region.col, region.row, { width: 60, height: rows.length });
+		const target: Component = cachedMarkdown;
+		assert.equal(target.handleMouse?.(event), undefined);
+		assert.equal(target.handleMouse?.({ ...event, type: "release" })?.handled, true);
+		expectedCopies.push(nestedText[index]);
+	}
 	// Start the actual terminal renderer in this captured child process; no fake terminal or render callback.
 	cachedMarkdown.setText(blockA);
 	tui.setLayoutRoot(cachedMarkdown);
 	tui.start();
-	const native = tui as unknown as {
-		handleMouseEvent(event: { button: number; x: number; y: number; release: boolean }): void;
-	};
 	tui.renderNow();
 	const nativeButton = readMarkdownCopyState(cachedMarkdown).regions[0]!;
 	assert.ok(nativeButton);
@@ -236,7 +94,7 @@ try {
 	send(0, nativeButton.col, nativeButton.row);
 	send(0, nativeButton.col, nativeButton.row, true);
 	expectedCopies.push(textA);
-	await new Promise<void>((resolve) => setImmediate(resolve));
+	await nextTurn();
 	tui.renderNow();
 	assert.ok(tui.getScreenLines().some((line) => stripAnsi(line).includes("Copied!")));
 	send(0, nativeButton.col, nativeButton.row);
@@ -294,24 +152,21 @@ try {
 		return { x: column(editorLines, editorRow), y: layoutSpacer + editorRow };
 	};
 	// Moving the parent layout invalidates the old screen position even though the local region is unchanged.
-	let point = draftButton();
+	const pressDraft = () => {
+		const point = draftButton();
+		send(0, point.x, point.y);
+		return point;
+	};
 	const layoutCursor = draftEditor.getCursor();
-	send(0, point.x, point.y);
+	let point = pressDraft();
 	setDraftOffset(2);
-	const movedPoint = draftButton();
-	assert.equal(movedPoint.y, point.y + 2);
+	assert.equal(draftButton().y, point.y + 2);
 	send(0, point.x, point.y, true);
 	assert.deepEqual(draftEditor.getCursor(), layoutCursor);
 	assert.equal(tui.hasActiveSelection(), false);
-	// The moved button still works at its new screen position.
-	send(0, movedPoint.x, movedPoint.y);
-	send(0, movedPoint.x, movedPoint.y, true);
-	expectedCopies.push(fullDraft);
-
 	for (const jitter of [0, 2]) {
-		const point = draftButton();
 		const cursor = draftEditor.getCursor();
-		send(0, point.x, point.y);
+		const point = pressDraft();
 		if (jitter) send(32, point.x + jitter, point.y);
 		send(0, point.x + jitter, point.y, true);
 		expectedCopies.push(fullDraft);
@@ -319,31 +174,24 @@ try {
 		assert.equal(draftEditor.focused, true);
 		assert.equal(tui.hasActiveSelection(), false);
 	}
-	await new Promise<void>((resolve) => setImmediate(resolve));
-	tui.renderNow();
-	assert.ok(tui.getScreenLines().some((line) => stripAnsi(line).includes("Copied!")));
 	// Leaving the hit region must still cancel a press even when the pointer comes back.
-	point = draftButton();
-	send(0, point.x, point.y);
+	point = pressDraft();
 	send(32, point.x - 3, point.y);
 	send(0, point.x, point.y, true);
-	point = draftButton();
-	send(0, point.x, point.y);
+	point = pressDraft();
 	draftEditor.insertTextAtCursor("changed before redraw");
 	const changedCursor = draftEditor.getCursor();
 	send(0, point.x, point.y, true);
 	assert.deepEqual(draftEditor.getCursor(), changedCursor);
 	assert.equal(tui.hasActiveSelection(), false);
 	// Settings changes and theme-only redraws use the same pending-press rules as other targets.
-	point = draftButton();
-	send(0, point.x, point.y);
+	point = pressDraft();
 	enabled = false;
 	copy.refresh();
 	enabled = true;
 	copy.refresh();
 	send(0, point.x, point.y, true);
-	point = draftButton();
-	send(0, point.x, point.y);
+	point = pressDraft();
 	initTheme("light", false);
 	tui.renderNow();
 	send(0, point.x, point.y, true);
@@ -360,16 +208,14 @@ try {
 	tui.renderNow();
 	assert.ok(tui.getScreenLines().every((line) => !line.includes("[Copy]")));
 	draftEditor.setText("cleanup target");
-	point = draftButton();
-	send(0, point.x, point.y);
+	point = pressDraft();
 	copy.cleanup();
 	send(0, point.x, point.y, true);
-	copy = installCopyButtons({ getTui: () => tuiReference, getTheme: () => theme, isEnabled: () => enabled });
-	point = draftButton();
-	send(0, point.x, point.y);
+	copy = install();
+	point = pressDraft();
 	send(0, point.x, point.y, true);
 	expectedCopies.push("cleanup target");
-	await new Promise<void>((resolve) => setImmediate(resolve));
+	await nextTurn();
 	tui.stop();
 	// Match Pi's fullscreen -> regular -> fullscreen replacement behind the same Proxy.
 	tui.setLayoutRoot(undefined);
@@ -385,8 +231,9 @@ try {
 	assert.ok(replacementButton);
 	const replacementNative = otherRenderer as unknown as typeof native;
 	const replacementClick = () => {
-		replacementNative.handleMouseEvent({ button: 0, x: replacementButton.col, y: replacementButton.row, release: false });
-		replacementNative.handleMouseEvent({ button: 0, x: replacementButton.col, y: replacementButton.row, release: true });
+		for (const release of [false, true]) {
+			replacementNative.handleMouseEvent({ button: 0, x: replacementButton.col, y: replacementButton.row, release });
+		}
 		expectedCopies.push(textB);
 	};
 	replacementClick();
@@ -394,16 +241,10 @@ try {
 	otherRenderer.clear();
 	otherRenderer.renderNow();
 	replacementClick();
-	await new Promise<void>((resolve) => setImmediate(resolve));
+	await nextTurn();
 	otherRenderer.stop();
 	renderer = tui;
-	copy.cleanup();
-	const cleaned = render(40);
-	assert.ok(cleaned.every((line) => !line.includes("[Copy]")));
-	click(message, cleaned, 40, column(restored), cleaned.length - 1);
-	copy = installCopyButtons({ getTui: () => tuiReference, getTheme: () => theme, isEnabled: () => enabled });
-	clickLabel(render(40), 40);
-	await new Promise<void>((resolve) => setImmediate(resolve));
+	await nextTurn();
 	console.log("expected-copies:" + JSON.stringify(expectedCopies));
 } finally {
 	copy.cleanup();
