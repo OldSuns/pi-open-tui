@@ -348,19 +348,23 @@ const STATUS_TOKEN = new RegExp(`${TERMINAL_ESCAPE_SEQUENCE_SOURCE}|${TERMINAL_C
 const SGR_TOKEN = /^(?:\x1b\[|\x9b)[0-9;:]*m$/;
 const SGR_SEQUENCE = /(?:\x1b\[|\x9b)[0-9;:]*m/;
 
+/** Keep SGR from trusted renderers, removing other terminal controls without changing spacing. */
+export function stripNonSgrControls(text: string, replacement = ""): string {
+	return text.replace(STATUS_TOKEN, (token) => {
+		if (!SGR_TOKEN.test(token)) return replacement;
+		// Normalize 8-bit C1 CSI (0x9B) SGR to 7-bit ESC [ so pi-tui's
+		// visibleWidth and truncateToWidth measure and slice styles safely.
+		return token.startsWith("\x9b") ? `\x1b[${token.slice(1)}` : token;
+	});
+}
+
 /**
  * Sanitize a status text the same way {@link sanitizeStatus} does, but keep the
  * SGR sequences the extension set. Extensions colour their own status text with
  * `ctx.ui.theme.fg()`. Stripping those codes renders every status grey.
  */
 export function sanitizeStatusPreservingStyles(text: string): string {
-	const cleaned = text.replace(STATUS_TOKEN, (token) => {
-		if (!SGR_TOKEN.test(token)) return " ";
-		// Normalize 8-bit C1 CSI (0x9B) SGR to 7-bit ESC [ so pi-tui's
-		// visibleWidth and truncateToWidth measure and slice styles safely.
-		return token.startsWith("\x9b") ? `\x1b[${token.slice(1)}` : token;
-	});
-	return cleaned.replace(/ {2,}/g, " ").trim();
+	return stripNonSgrControls(text, " ").replace(/ {2,}/g, " ").trim();
 }
 
 /** True when the text carries SGR colour or style sequences. */
