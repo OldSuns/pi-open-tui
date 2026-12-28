@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
@@ -16,7 +17,8 @@ export function mouseEvent(type: TuiMouseEvent["type"], x: number, y: number, ov
 
 export function temporaryDirectory(t: TestContext, prefix: string): string {
 	const directory = mkdtempSync(join(tmpdir(), prefix));
-	t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 3 }));
+	// Async retries let exiting Git/runtime child processes release directory handles on Windows.
+	t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 	return directory;
 }
 

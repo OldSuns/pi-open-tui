@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs, { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
@@ -306,7 +307,8 @@ test("toggles the header without resetting a disabled slot and warns when persis
 	writeFileSync(path, JSON.stringify({ ...DEFAULT_CONFIG, header: false }));
 	let settings: SettingsComponent | undefined;
 	const headers: unknown[] = [], notifications: Array<{ message: string; level: string }> = [];
-	const events = extensionEvents(agentDir, {
+	// Git/runtime probes spawn in cwd; keeping them out of agentDir lets Windows delete it cleanly.
+	const events = extensionEvents(tmpdir(), {
 		setHeader: (factory: unknown) => headers.push(factory),
 		notify: (message: string, level: string) => notifications.push({ message, level }),
 		custom: (factory: (tui: TUI, theme: Theme) => SettingsComponent) => { settings = factory(cursorTui().tui, theme); },

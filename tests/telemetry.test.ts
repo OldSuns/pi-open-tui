@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { agentDirectory, plainTheme as theme } from "./fixtures/test-helpers.ts";
 import test from "node:test";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
@@ -170,7 +171,8 @@ test("open-tui notifies once on settlement and scopes peek to the active assista
 	const renderPeekRows = (width: number) =>
 		new ScrollView(thinkingComponents[1]!, { scrollbar: "always" }).render(width).length - 1;
 
-	const { emit } = extensionEvents(agentDir, { ...ui, theme: piTheme }, tui);
+	// Git/runtime probes spawn in cwd; keeping them out of agentDir lets Windows delete it cleanly.
+	const { emit } = extensionEvents(tmpdir(), { ...ui, theme: piTheme }, tui);
 	const delta = (delta: string) => emit("message_update", {
 		type: "message_update", message: assistant, assistantMessageEvent: { type: "thinking_delta", delta },
 	});
