@@ -147,11 +147,13 @@ export default function (pi: ExtensionAPI) {
 					render: footer.renderInline,
 				},
 				() => copyButtons?.editor,
+				config.floatingAutocomplete,
 			);
 			copyButtons = installCopyButtons({
 				getTui: editor.getTui,
 				getTheme: () => ctx.ui.theme,
 				isEnabled: () => config.copyButtons,
+				hasBlockingOverlay: editor.hasBlockingOverlay,
 			});
 			toolGrouping = installToolGrouping({
 				getTui: editor.getTui,
@@ -444,6 +446,7 @@ export default function (pi: ExtensionAPI) {
 			const cursorStyleChanged = config.cursorStyle !== newConfig.cursorStyle;
 			const headerChanged = config.header !== newConfig.header;
 			const copyButtonsChanged = config.copyButtons !== newConfig.copyButtons;
+			const floatingChanged = config.floatingAutocomplete !== newConfig.floatingAutocomplete;
 			const thinkingPeekLinesChanged = config.thinkingPeek.lines !== newConfig.thinkingPeek.lines;
 			const toolGroupingChanged = config.enabled !== newConfig.enabled
 				|| config.toolView.mode !== newConfig.toolView.mode
@@ -478,6 +481,7 @@ export default function (pi: ExtensionAPI) {
 				cleanupHeader = newConfig.header ? installHeader(pi, lastCtx) : undefined;
 			}
 			if (copyButtonsChanged) copyButtons?.refresh();
+			if (floatingChanged) editor?.setFloatingAutocomplete(newConfig.floatingAutocomplete);
 			if (toolGroupingChanged) toolGrouping?.refresh();
 			if (lastCtx) {
 				pendingUiChange = getPendingUiChange(newConfig.enabled, active);

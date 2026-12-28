@@ -43,6 +43,7 @@ A few behaviors worth noting:
 | `header` | `true` | Replaces the top header; set to `false` to leave that slot to Pi or another extension |
 | `inlineFooter` | `false` | Moves the two main footer rows into a compatible editor's borders (extension status rows stay separate unless `footerSegments.extensionStatusesInMainRow` is enabled) |
 | `copyButtons` | `true` | Shows `[Copy]` buttons on code blocks, user messages, and nonempty input drafts in fullscreen mode |
+| `floatingAutocomplete` | `false` | In fullscreen mode, shows native suggestions above a framed editor when the maximum list, count row and top border fit. Toggle under **Appearance → Editor**. |
 | `settingsLanguage` | `"en"` | `"en"` or `"zh"` — controls the `/open-tui` dialog language |
 | `cursorStyle` | `"block"` | `"block"`, `"bar"`, `"barBlink"`, `"underline"`, or `"underlineBlink"` (non-block styles require terminal cursor-shape support) |
 | `icons.mode` | `"auto"` | `"auto"`, `"nerd"`, `"unicode"`, or `"ascii"` — see [Icons](#icons) |
@@ -168,6 +169,7 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 | `header` | `true` | 替换顶部信息栏；关闭后将位置留给 Pi 或其他扩展 |
 | `inlineFooter` | `false` | 将两条主底栏嵌入兼容输入框的上下边框（除非同时开启 `footerSegments.extensionStatusesInMainRow`，否则扩展状态行仍独立显示） |
 | `copyButtons` | `true` | 全屏模式下在代码块、用户消息和非空输入草稿上显示 `[Copy]` 按钮 |
+| `floatingAutocomplete` | `false` | 全屏模式下，当加框输入框上方能容纳最大候选行数、计数行和顶边时，悬浮显示原生补全菜单。可在**外观 → 输入框**中切换。 |
 | `settingsLanguage` | `"en"` | `"en"` 或 `"zh"`，切换 `/open-tui` 界面的语言 |
 | `cursorStyle` | `"block"` | `"block"`、`"bar"`、`"barBlink"`、`"underline"` 或 `"underlineBlink"`（非块状样式需要终端支持光标形状控制） |
 | `icons.mode` | `"auto"` | `"auto"`、`"nerd"`、`"unicode"` 或 `"ascii"`，详见[图标](#图标) |
@@ -263,6 +265,7 @@ The complete default configuration is shared by both language references. Set `s
   "enabled": true,
   "header": true,
   "inlineFooter": false,
+  "floatingAutocomplete": false,
   "copyButtons": true,
   "settingsLanguage": "en",
   "cursorStyle": "block",

@@ -65,6 +65,7 @@ export interface OpenTuiConfig {
 	/** Override Pi's header with the open-tui header. When false, the header slot is left to Pi or another extension. */
 	header: boolean;
 	inlineFooter: boolean;
+	floatingAutocomplete: boolean;
 	/** Clickable `Copy` labels on code blocks, user messages, and nonempty editor drafts (fullscreen mode only). */
 	copyButtons: boolean;
 	settingsLanguage: SettingsLanguage;
@@ -83,6 +84,7 @@ export const DEFAULT_CONFIG: OpenTuiConfig = {
 	enabled: true,
 	header: true,
 	inlineFooter: false,
+	floatingAutocomplete: false,
 	copyButtons: true,
 	settingsLanguage: "en",
 	cursorStyle: "block",
@@ -221,7 +223,7 @@ export function loadConfig(notify?: (msg: string, level: "warning" | "info") => 
 	for (let attempt = 0; ; attempt++) {
 		try {
 			const config = deepMerge(DEFAULT_CONFIG, readConfigFile(path));
-			for (const key of ["enabled", "header", "inlineFooter", "copyButtons"] as const) {
+			for (const key of ["enabled", "header", "inlineFooter", "floatingAutocomplete", "copyButtons"] as const) {
 				if (typeof config[key] !== "boolean") config[key] = DEFAULT_CONFIG[key];
 			}
 			if (!CWD_FORMATS.includes(config.footerCwdFormat)) {

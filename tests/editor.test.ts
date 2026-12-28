@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
 import test from "node:test";
 import { CustomEditor, VERSION, type ExtensionAPI, type ExtensionContext, type KeybindingsManager } from "@earendil-works/pi-coding-agent";
 import { createPiHost, disposePiHost } from "./fixtures/pi-host.ts";
@@ -160,6 +162,17 @@ type EditorFactory = NonNullable<Parameters<ExtensionContext["ui"]["setEditorCom
 const inline = (enabled = true): InlineFooterRenderer => ({
 	enabled: () => enabled,
 	render: () => ({ top: { left: "branch", right: "" }, bottom: { left: "model", right: "" } }),
+});
+
+test("floating autocomplete in Pi's fullscreen host", () => {
+	// Keep ProcessTerminal's real cursor, mouse and alternate-screen escapes out of the test runner.
+	const env = { ...process.env };
+	delete env.NODE_TEST_CONTEXT;
+	const child = spawnSync(process.execPath, [join(import.meta.dirname, "fixtures", "floating-autocomplete.ts")], {
+		env, encoding: "utf8", timeout: 20_000,
+	});
+	assert.ifError(child.error);
+	assert.equal(child.status, 0, stripAnsi(child.stdout) + child.stderr);
 });
 
 function createEditorHost(initialFactory?: EditorFactory, hostTui: TUI = tui) {
