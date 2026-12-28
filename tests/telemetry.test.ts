@@ -14,6 +14,7 @@ import {
 	type Theme,
 } from "@earendil-works/pi-coding-agent";
 import { ScrollView } from "@earendil-works/pi-tui";
+import { theme as piTheme } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { DEFAULT_CONFIG } from "../extensions/open-tui/config.ts";
 import openTui from "../extensions/open-tui/index.ts";
 import { estimateDeltaTokens, formatTurnTelemetry, TurnTelemetryTracker } from "../extensions/open-tui/telemetry.ts";
@@ -461,7 +462,7 @@ test("open-tui keeps a bounded peek scoped to the current assistant", async () =
 	const transcriptWidth = terminalWidth - 36;
 	const handlers = new Map<string, Array<(event: any, ctx: ExtensionContext) => void | Promise<void>>>();
 	const globalLabelUpdates: Array<string | undefined> = [];
-	const thought = "x".repeat(200);
+	const thought = `**${"x".repeat(200)}**`;
 	const assistant = {
 		role: "assistant",
 		content: [{ type: "thinking", thinking: thought }],
@@ -499,7 +500,7 @@ test("open-tui keeps a bounded peek scoped to the current assistant", async () =
 		cwd: process.cwd(),
 		isProjectTrusted: () => true,
 		ui: {
-			theme,
+			theme: piTheme,
 			notify() {},
 			setHeader() {},
 			setFooter() {},
@@ -549,6 +550,7 @@ test("open-tui keeps a bounded peek scoped to the current assistant", async () =
 		assert.equal(renderPeekRows(transcriptWidth), 2, "the peek rows must fit the sidebar-narrowed transcript");
 		const currentLabel = getThinkingLabel(thinkingComponents[1]!);
 		assert.match(currentLabel, /think/);
+		assert.ok(!currentLabel.includes("**"));
 		assert.equal(getThinkingLabel(thinkingComponents[0]!), "Thinking...");
 		assert.equal(renderPeekRows(terminalWidth), 2, "the peek must rebuild when the transcript width changes");
 		assert.notEqual(getThinkingLabel(thinkingComponents[1]!), currentLabel);

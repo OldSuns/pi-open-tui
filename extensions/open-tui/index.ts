@@ -85,7 +85,7 @@ export default function (pi: ExtensionAPI) {
 		const frame = peekFrame;
 		const glyphs = resolveGlyphs(config.icons.mode);
 		const lines = config.thinkingPeek.lines;
-		if (editor.setLatestHiddenThinkingLabel((width) => buildPeekLabel(snapshot, frame, glyphs, width, lines))) {
+		if (editor.setLatestHiddenThinkingLabel((width) => buildPeekLabel(snapshot, frame, glyphs, width, lines, target.ui.theme))) {
 			peekLabelActive = true;
 		}
 	};
