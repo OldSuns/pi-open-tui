@@ -3,7 +3,8 @@ import { Container, truncateToWidth, visibleWidth, type Component, type TUI } fr
 import type { IconGlyphs } from "./icons.ts";
 import {
 	buildGroupSummary, formatElapsedCompact, isRunning, partitionTranscript, plural, selectLiveWindow, summarizeGroupCounts,
-	type AssistantItemSnapshot, type GroupSummaryParts, type ToolGroupSegment, type ToolItemSnapshot, type TranscriptItemSnapshot,
+	type AssistantItemSnapshot, type GroupSummaryParts, type ToolGroupSegment, type ToolItemSnapshot,
+	type TranscriptItemSnapshot, type TranscriptSegment,
 } from "./tool-group-model.ts";
 import {
 	callDetail, extractEditDiffStats, genericDetail, getCompactRendererMeta, LIVE_TAIL_LINES, tailResultLines, toolLabel,
@@ -341,6 +342,53 @@ interface GroupingOptions {
 	isEnabled(): boolean;
 	isAgentWorking(): boolean;
 	getToolsExpanded(): boolean;
+	getThinkingPeekLines?: () => number;
+}
+
+function hasVisibleHiddenLabel(node: Fields | undefined, peekLines: number): boolean {
+	return node?.hideThinkingBlock === true
+		&& (peekLines > 0 || typeof node.hiddenThinkingLabel !== "string" || !!node.hiddenThinkingLabel.trim());
+}
+
+function findLiveThinkingTail(segments: TranscriptSegment[], items: readonly TranscriptItemSnapshot[]) {
+	let groupIndex = segments.length - 1;
+	while (groupIndex >= 0 && segments[groupIndex].kind === "passthrough") groupIndex--;
+	const group = segments[groupIndex];
+	if (group?.kind !== "group" || group.state !== "live") return undefined;
+	const tailStart = items.length - (segments.length - 1 - groupIndex);
+	const trailing: Component[] = [];
+	let hasThinking = group.hiddenThinkingCount > 0;
+	let source: Fields | undefined;
+	for (let i = tailStart; i < items.length; i++) {
+		const item = items[i];
+		if (item?.kind !== "assistant" || item.hasVisibleText || item.hasErrorStop || item.hasGlobalVisibleThinking) {
+			return undefined;
+		}
+		hasThinking ||= item.hasHiddenThinking || item.hasVisibleThinking;
+		trailing.push(item.ref as Component);
+		source = fields(item.ref);
+	}
+	for (let i = tailStart - 1; i >= tailStart - group.members.length && (!hasThinking || !source); i--) {
+		const item = items[i];
+		if (item?.kind !== "assistant" || item.hasGlobalVisibleThinking) continue;
+		hasThinking ||= item.hasHiddenThinking || item.hasVisibleThinking;
+		source ??= fields(item.ref);
+	}
+	return hasThinking ? { groupIndex, trailing, source } : undefined;
+}
+
+class ThinkingSlot extends Container {
+	private readonly getTargetRows: () => number;
+	constructor(getTargetRows: () => number, trailing: Component[]) {
+		super();
+		this.getTargetRows = getTargetRows;
+		this.children = trailing;
+	}
+	override render(width: number): readonly string[] {
+		const lines = super.render(width);
+		const pad = Math.max(0, this.getTargetRows() - lines.length);
+		return pad ? [...lines, ...Array<string>(pad).fill("")] : lines;
+	}
 }
 
 // Timing belongs to the first tool. A split or merge must use the span of the current tools.
@@ -488,7 +536,10 @@ export function installToolGrouping(options: GroupingOptions) {
 		if (!expanded) expandedMembers = new WeakSet();
 		const next: Component[] = [];
 		let live = false;
-		for (const segment of segments) {
+		const tailSlot = working && !expanded ? findLiveThinkingTail(segments, items) : undefined;
+		const limit = tailSlot ? tailSlot.groupIndex + 1 : segments.length;
+		for (let i = 0; i < limit; i++) {
+			const segment = segments[i];
 			if (segment.kind === "passthrough") {
 				next.push(segment.ref as Component);
 				continue;
@@ -505,6 +556,13 @@ export function installToolGrouping(options: GroupingOptions) {
 				expandedMembers.add(member);
 				next.push(member as Component);
 			}
+		}
+		if (tailSlot) {
+			next.push(new ThinkingSlot(() => {
+				const peekLines = options.getThinkingPeekLines?.() ?? 1;
+				if (!hasVisibleHiddenLabel(tailSlot.source, peekLines)) return 0;
+				return peekLines >= 2 ? 3 : 2;
+			}, tailSlot.trailing));
 		}
 		shadow.children = next;
 		frame = { epoch, working, expanded, live };

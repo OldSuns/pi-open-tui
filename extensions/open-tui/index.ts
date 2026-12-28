@@ -160,6 +160,7 @@ export default function (pi: ExtensionAPI) {
 				isEnabled: () => config.enabled && config.toolView.mode === "minimal",
 				isAgentWorking: () => state.workingSince !== undefined,
 				getToolsExpanded: () => lastCtx?.ui.getToolsExpanded() ?? false,
+				getThinkingPeekLines: () => config.thinkingPeek.lines,
 			});
 			active = true;
 			if (requestFooterRender) footerSegments.activate();
@@ -443,10 +444,11 @@ export default function (pi: ExtensionAPI) {
 			const cursorStyleChanged = config.cursorStyle !== newConfig.cursorStyle;
 			const headerChanged = config.header !== newConfig.header;
 			const copyButtonsChanged = config.copyButtons !== newConfig.copyButtons;
+			const thinkingPeekLinesChanged = config.thinkingPeek.lines !== newConfig.thinkingPeek.lines;
 			const toolGroupingChanged = config.enabled !== newConfig.enabled
 				|| config.toolView.mode !== newConfig.toolView.mode
-				|| config.icons.mode !== newConfig.icons.mode;
-			const thinkingPeekLinesChanged = config.thinkingPeek.lines !== newConfig.thinkingPeek.lines;
+				|| config.icons.mode !== newConfig.icons.mode
+				|| thinkingPeekLinesChanged;
 			const result = trySaveConfig(newConfig);
 			if (result !== "saved") {
 				const zh = newConfig.settingsLanguage === "zh";
