@@ -64,7 +64,7 @@ const COPY = {
 			extensionTools: "Extension & MCP tools",
 			language: "Settings language",
 			cursorStyle: "Cursor style",
-			floatingAutocomplete: "Completion popup",
+			floatingAutocomplete: "Completion position",
 			iconMode: "Icon mode",
 			cwd: "Working directory",
 			hostname: "Hostname",
@@ -98,6 +98,7 @@ const COPY = {
 			toolView: { native: "Native", compact: "Compact", minimal: "Minimal" },
 			languages: { en: "English", zh: "简体中文" },
 			cursorStyles: { block: "Block", bar: "Bar", barBlink: "Bar (blink)", underline: "Underline", underlineBlink: "Underline (blink)" },
+			completionPosition: { below: "Below (default)", above: "Above" },
 			icons: { auto: "Auto", nerd: "Nerd", unicode: "Unicode", ascii: "ASCII" },
 		},
 	},
@@ -129,7 +130,7 @@ const COPY = {
 			extensionTools: "包含扩展与 MCP 工具",
 			language: "界面语言",
 			cursorStyle: "光标样式",
-			floatingAutocomplete: "悬浮补全",
+			floatingAutocomplete: "补全位置",
 			iconMode: "图标模式",
 			cwd: "当前目录",
 			hostname: "主机名",
@@ -163,6 +164,7 @@ const COPY = {
 			toolView: { native: "原生", compact: "精简", minimal: "极简" },
 			languages: { en: "English", zh: "简体中文" },
 			cursorStyles: { block: "方块", bar: "竖线", barBlink: "闪烁竖线", underline: "下划线", underlineBlink: "闪烁下划线" },
+			completionPosition: { below: "下方（默认）", above: "上方" },
 			icons: { auto: "自动", nerd: "Nerd", unicode: "Unicode", ascii: "ASCII" },
 		},
 	},
@@ -230,7 +232,11 @@ function buildGroups(tab: Tab, config: OpenTuiConfig, copy: SettingsCopy): Setti
 				{ label: copy.sections.icons, items: [{ id: "mode", label: copy.labels.iconMode, currentValue: copy.values.icons[config.icons.mode] }] },
 				{ label: copy.sections.editor, items: [
 					{ id: "cursorStyle", label: copy.labels.cursorStyle, currentValue: copy.values.cursorStyles[config.cursorStyle] },
-					{ id: "floatingAutocomplete", label: copy.labels.floatingAutocomplete, currentValue: flag(config.floatingAutocomplete) },
+					{
+						id: "floatingAutocomplete",
+						label: copy.labels.floatingAutocomplete,
+						currentValue: config.floatingAutocomplete ? copy.values.completionPosition.above : copy.values.completionPosition.below,
+					},
 				] },
 			];
 		case "segments":

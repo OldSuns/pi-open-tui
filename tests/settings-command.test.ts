@@ -98,7 +98,7 @@ test("keyboard toggles retain selection across tabs and update only the intended
 	const cases: [number, number, RegExp, (config: OpenTuiConfig) => boolean][] = [
 		[0, 4, /Copy buttons/, c => c.copyButtons],
 		[0, 6, /Embed footer/, c => c.inlineFooter],
-		[1, 2, /Completion popup/, c => c.floatingAutocomplete],
+		[1, 2, /Completion position/, c => c.floatingAutocomplete],
 		[2, 1, /Hostname/, c => c.footerSegments.hostname],
 		[2, 3, /Git branch/, c => c.footerSegments.gitBranch],
 		[2, 9, /Live speed/, c => c.footerSegments.liveTps],
@@ -144,7 +144,7 @@ test("language, thinking and tool cycles preserve hidden extension options", () 
 	assert.equal(getConfig().settingsLanguage, "zh");
 	assert.match(output(), /Open TUI 设置.*常规.*界面语言.*简体中文/s);
 	press("\x1b[C");
-	assert.match(output(), /\[外观\].*图标模式.*光标样式.*悬浮补全/s);
+	assert.match(output(), /\[外观\].*图标模式.*光标样式.*补全位置.*下方（默认）/s);
 	press("\x1b[B");
 	press("\r", 2);
 	assert.match(selectedLine(component), /闪烁竖线/);
