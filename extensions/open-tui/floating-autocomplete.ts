@@ -21,15 +21,24 @@ interface Rect {
 interface Box {
 	component: Component;
 	children: Box[];
+	parent?: Box;
 	rect: Rect;
 	clip: Rect;
 	lineOffset?: number;
 	lines?: readonly string[];
 }
 
+interface Layout {
+	root: Box;
+	width: number;
+	lines: string[];
+	renderCache: Map<Component, unknown>;
+}
+
 interface Renderer {
 	children: Component[];
-	compositeScrollToEndIndicator(screen: string[], layout: { root: Box }, width: number): string[];
+	refreshSearch?(layout: Layout): boolean;
+	compositeScrollToEndIndicator(screen: string[], layout: Layout, width: number): string[];
 }
 
 interface CompletionEditor extends EditorComponent {
@@ -38,6 +47,7 @@ interface CompletionEditor extends EditorComponent {
 	isShowingAutocomplete?(): boolean;
 	getAutocompleteMaxVisible?(): number;
 	getCursor?(): { line: number; col: number };
+	applyAutocompleteSuggestions?(...args: unknown[]): void;
 	cancelAutocomplete?(): void;
 	autocompletePrefix?: string;
 	autocompleteDebounceTimer?: unknown;
@@ -54,6 +64,13 @@ interface CompletionInput {
 	line: number;
 	col: number;
 	prefix: string;
+}
+
+function completionInput(editor: CompletionEditor): CompletionInput | null {
+	const cursor = editor.getCursor?.();
+	if (!cursor || typeof editor.autocompletePrefix !== "string"
+		|| editor.autocompleteDebounceTimer || editor.autocompleteAbort) return null;
+	return { text: editor.getText(), line: cursor.line, col: cursor.col, prefix: editor.autocompletePrefix };
 }
 
 function matchesInput(editor: CompletionEditor, input: CompletionInput): boolean {
@@ -89,22 +106,24 @@ function findEditorBox(root: Box, editor: Component): Box | undefined {
 	return found;
 }
 
-function fits(box: Box, snapshot: Snapshot, columns: number, screen: string[]): boolean {
+function fits(box: Box, snapshot: Snapshot, columns: number, screen: string[], inlineRows: number): boolean {
 	const { rect, clip } = box;
 	if (!rect || !clip || box.lineOffset !== 0 || !Number.isInteger(rect.x) || !Number.isInteger(rect.y)
-		|| rect.width !== snapshot.width || rect.height < snapshot.bottomIdx + 1
-		|| box.lines?.length !== snapshot.bottomIdx + 1
+		|| rect.width !== snapshot.width || rect.height - inlineRows < snapshot.bottomIdx + 1
+		|| box.lines?.length !== snapshot.bottomIdx + 1 + inlineRows
 		|| rect.x < 0 || rect.x + rect.width > columns || rect.y + rect.height > screen.length
 		|| rect.x !== clip.x || rect.y !== clip.y || clip.width !== rect.width || clip.height < rect.height) return false;
 	// Pi skips compositing on image lines. Its overlay pass strips images anchored
 	// inside the popup, but a sidebar image can survive, and we join corners earlier.
-	for (let row = rect.y - snapshot.lines.length - 1; row <= rect.y; row++) {
+	const top = rect.y + inlineRows;
+	if (top < Math.max(snapshot.maxVisible + 2, snapshot.lines.length + 1)) return false;
+	for (let row = top - snapshot.lines.length - 1; row <= top; row++) {
 		const line = screen[row];
 		if (line === undefined) return false;
 		const image = line.search(/\x1b(?:_G|\]1337;File=)/);
 		if (image < 0) continue;
 		const col = visibleWidth(line.slice(0, image).replace(/\x1b\[\d+A$/, ""));
-		if (row === rect.y || col < rect.x || col >= rect.x + rect.width) return false;
+		if (row === top || col < rect.x || col >= rect.x + rect.width) return false;
 	}
 	return true;
 }
@@ -122,13 +141,17 @@ export function installFloatingAutocomplete(
 		|| typeof tui.showOverlay !== "function") return undefined;
 
 	let installed = true;
-	let fallbackMinRows: number | undefined;
+	let inlineFallback = false;
+	let searchHookRan = false;
+	let recoveryList: Snapshot["list"] | undefined;
+	let attemptKey: string | undefined;
+	let failedRecoveryKey: string | undefined;
 	let probing = false;
 	let handle: OverlayHandle | undefined;
 	let handleRendered = false;
 	let docked: Snapshot | undefined;
 	let pressed: { item: unknown; input: CompletionInput } | undefined;
-	const inputs = new WeakMap<Snapshot["list"], CompletionInput>();
+	const inputs = new WeakMap<Snapshot["list"], CompletionInput | null>();
 	// HStack can measure at several widths. Keep only the chosen width after layout,
 	// including for viewport-only frames where Pi reuses component output.
 	const snapshots = new Map<number, Snapshot>();
@@ -143,7 +166,9 @@ export function installFloatingAutocomplete(
 		hide();
 		docked = undefined;
 		snapshots.clear();
-		fallbackMinRows = undefined;
+		inlineFallback = false;
+		recoveryList = undefined;
+		attemptKey = failedRecoveryKey = undefined;
 	};
 	// Enter can dispatch a command synchronously, before the next frame. Even
 	// an invisible overlay entry would prevent that command switching TUI modes.
@@ -151,6 +176,12 @@ export function installFloatingAutocomplete(
 	const restoreCancel = typeof cancel === "function" ? patchMethod(editor, "cancelAutocomplete", function (this: CompletionEditor) {
 		cancel.call(this);
 		if (installed) reset();
+	}) : undefined;
+	// The cursor can move between the provider returning and the first paint.
+	const applySuggestions = editor.applyAutocompleteSuggestions;
+	const restoreApply = typeof applySuggestions === "function" ? patchMethod(editor, "applyAutocompleteSuggestions", function (this: CompletionEditor, ...args) {
+		applySuggestions.apply(this, args);
+		if (installed && this.autocompleteList) inputs.set(this.autocompleteList, completionInput(this));
 	}) : undefined;
 	const overlay: Component = {
 		invalidate() {},
@@ -193,9 +224,61 @@ export function installFloatingAutocomplete(
 		},
 	};
 
+	// Inline rows lift the editor in the bottom dock. Test the position it would
+	// have after removing them, without changing the layout on every blocked frame.
+	const placement = (layout: Layout, width: number, screen: string[]) => {
+		if (recoveryList !== editor.autocompleteList) {
+			recoveryList = editor.autocompleteList;
+			attemptKey = failedRecoveryKey = undefined;
+		}
+		const box = findEditorBox(layout.root, editor);
+		const snapshot = box && snapshots.get(box.rect?.width);
+		if (box && (!snapshot || snapshot.list !== editor.autocompleteList)) return undefined;
+		const inlineRows = inlineFallback && snapshot ? snapshot.lines.length : 0;
+		if (!box || !snapshot || !fits(box, snapshot, width, screen, inlineRows)) return { box, snapshot, inline: true };
+		if (!inlineFallback) return { box, snapshot, inline: false };
+		// Removing inline rows can uncover a sidebar image on the second pass.
+		// Retry a rejected recovery only when the relevant inline frame changes.
+		const { x, y, height } = box.rect;
+		const key = [
+			tui.terminal.columns, tui.terminal.rows, x, y, box.rect.width, height, inlineRows,
+			...screen.slice(y - 1, y + inlineRows + 1),
+		].join("\0");
+		return { box, snapshot, inline: key === failedRecoveryKey, key };
+	};
+	const changePlacement = ({ inline, key }: NonNullable<ReturnType<typeof placement>>) => {
+		hide();
+		docked = undefined;
+		snapshots.clear();
+		if (inline) failedRecoveryKey = attemptKey;
+		attemptKey = key;
+		inlineFallback = inline;
+	};
+	// Pi permits one more layout pass before painting. The dock and its ancestors
+	// cache their measured height, so evict the whole path when placement changes.
+	const refresh = proto.refreshSearch;
+	const restoreSearch = typeof refresh === "function" ? patchMethod(proto, "refreshSearch", function (this: Renderer, layout) {
+		const again = refresh.call(this, layout);
+		if (!installed || this.children !== tui.children) return again;
+		if (!snapshots.size || !editor.focused
+			|| !editor.isShowingAutocomplete?.() || !(layout.renderCache instanceof Map)) return again;
+		searchHookRan = true;
+		const plan = placement(layout, layout.width, layout.lines);
+		if (!plan || plan.inline === inlineFallback) return again;
+		changePlacement(plan);
+		if (!plan.box) layout.renderCache.clear();
+		else {
+			layout.renderCache.delete(editor);
+			for (let box: Box | undefined = plan.box; box; box = box.parent) layout.renderCache.delete(box.component);
+		}
+		return true;
+	}) : undefined;
+
 	const restore = patchMethod(proto, "compositeScrollToEndIndicator", function (this: Renderer, screen, layout, width) {
 		const result = original.call(this, screen, layout, width);
 		if (!installed || this.children !== tui.children) return result;
+		const refreshed = searchHookRan;
+		searchHookRan = false;
 		if (editor.isShowingAutocomplete?.() !== true || tui.mode !== "fullscreen") {
 			reset();
 			return result;
@@ -213,26 +296,23 @@ export function installFloatingAutocomplete(
 			if (docked) snapshots.set(docked.width, docked);
 			return result;
 		}
-		const box = findEditorBox(layout.root, editor);
-		const snapshot = box && snapshots.get(box.rect?.width);
+		const plan = placement(layout, width, result);
 		snapshots.clear();
-		// A snapshot from another width or list must not lock this layout inline.
-		if (box && (!snapshot || snapshot.list !== editor.autocompleteList)) {
-			docked = undefined;
-			hide();
-			return result;
-		}
-		// Keep the list inline through incremental resizes until the entire height
-		// deficit (including Pi's count row and our top border) has been recovered.
-		const missingRows = box && snapshot ? Math.max(snapshot.maxVisible + 2, snapshot.lines.length + 1) - box.rect.y : 0;
-		if (!box || !snapshot || missingRows > 0 || !fits(box, snapshot, width, result)) {
-			docked = undefined;
-			fallbackMinRows = missingRows > 0 ? tui.terminal.rows + missingRows : Infinity;
-			hide();
+		if (plan && plan.inline !== inlineFallback && (plan.inline || !refreshed)) {
+			// Defensive fallback if the second pass is unavailable or painting
+			// introduced an obstruction that was absent during measurement.
+			changePlacement(plan);
 			tui.requestRender();
 			return result;
 		}
-		snapshots.set(snapshot.width, snapshot);
+		if (plan?.snapshot) snapshots.set(plan.snapshot.width, plan.snapshot);
+		if (!plan?.box || !plan.snapshot || inlineFallback) {
+			docked = undefined;
+			hide();
+			return result;
+		}
+		const { box, snapshot } = plan;
+		attemptKey = failedRecoveryKey = undefined;
 		const { x, y } = box.rect;
 		const height = snapshot.lines.length + 1;
 		const row = y - height;
@@ -256,12 +336,10 @@ export function installFloatingAutocomplete(
 	return {
 		beginRender(width: number) {
 			snapshots.delete(width);
-			if (fallbackMinRows !== undefined && (tui.terminal.rows >= fallbackMinRows
-				|| tui.mode !== "fullscreen" || !editor.isShowingAutocomplete?.())) fallbackMinRows = undefined;
 		},
 		capture(width: number, bottomIdx: number, baseLines: readonly string[]): boolean {
 			const count = baseLines.length - bottomIdx - 1;
-			if (width < MIN_FLOATING_WIDTH || tui.mode !== "fullscreen" || !(tui instanceof TuiAltScreen) || fallbackMinRows !== undefined
+			if (width < MIN_FLOATING_WIDTH || tui.mode !== "fullscreen" || !(tui instanceof TuiAltScreen)
 				|| (!editor.focused && !docked) || editor.isShowingAutocomplete?.() !== true
 				|| count <= 0 || count !== editor.renderedAutocompleteHeight
 				|| editor.renderedVisibleLineCount !== bottomIdx - 1
@@ -271,17 +349,18 @@ export function installFloatingAutocomplete(
 			if (!Number.isSafeInteger(maxVisible) || maxVisible < 1 || !cursor || typeof editor.autocompletePrefix !== "string") return false;
 			const list = editor.autocompleteList;
 			let input = inputs.get(list);
-			if (!input) {
-				input = { text: editor.getText(), line: cursor.line, col: cursor.col, prefix: editor.autocompletePrefix };
+			if (input === undefined) {
+				// A list first seen during a refresh belongs to an unknown earlier input.
+				input = completionInput(editor);
 				inputs.set(list, input);
 			}
 			// Keep stale rows out of the inline editor while a replacement list is
 			// pending. They can still be displayed, but cannot accept a mouse action.
 			snapshots.set(width, {
 				width, bottomIdx, maxVisible, lines: baseLines.slice(bottomIdx + 1), list,
-				input: matchesInput(editor, input) ? input : undefined,
+				input: input && matchesInput(editor, input) ? input : undefined,
 			});
-			return true;
+			return !inlineFallback;
 		},
 		hasBlockingOverlay() {
 			probing = true;
@@ -291,6 +370,8 @@ export function installFloatingAutocomplete(
 		cleanup() {
 			installed = false;
 			restore();
+			restoreSearch?.();
+			restoreApply?.();
 			restoreCancel?.();
 			reset();
 		},

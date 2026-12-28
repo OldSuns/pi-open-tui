@@ -70,7 +70,7 @@ async function completionHost(t: TestContext, sidebar = false) {
 }
 
 test("sidebar and inline footer stay aligned through popup replacement, blur and image fallback", async (t) => {
-	const { host, type, render, side } = await completionHost(t, true);
+	const { host, editor, type, render, side, mouse } = await completionHost(t, true);
 	const before = render();
 	await type("/");
 	const many = render();
@@ -83,9 +83,14 @@ test("sidebar and inline footer stay aligned through popup replacement, blur and
 	host.ui.hideOverlay();
 	assert.deepEqual(render(), many);
 	await type("z");
+	editor.handleInput("\x1b[D");
 	assert.match(render()[10]!, /zulu/);
+	mouse(10, 10);
+	mouse(10, 10, 0, true);
+	assert.equal(editor.getText(), "/z");
+	editor.handleInput("\x1b[C");
 	for (const search of [true, false]) {
-		if (search) host.renderer.handleViewportInput("\x06");
+		if (search) host.renderer.toggleSearch();
 		else host.ui.showOverlay(new Text("Settings"), { row: 0, width: 12 });
 		assert.equal(render()[11], before[11]);
 		if (search) host.renderer.handleViewportInput("\x1b");
@@ -93,14 +98,27 @@ test("sidebar and inline footer stay aligned through popup replacement, blur and
 		assert.equal(render()[11], many[11]);
 	}
 	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
-	side.setText("side\n".repeat(9) + encodeKitty(png, { columns: 4, rows: 1 }) + "side");
-	assert.ok(!render()[11]!.includes("├"));
+	const image = encodeKitty(png, { columns: 4, rows: 1 });
+	side.setText("side\n".repeat(9) + image + "side");
+	const blocked = render().join("\n");
+	assert.doesNotMatch(blocked, /├/);
+	assert.match(blocked, /╰.*╯\n.*zulu/);
 	assert.ok(host.renderer.getScreenLines()[9].includes("\x1b_G"));
 	assert.equal(host.ui.hasOverlay(), false);
-	assert.match(render().join("\n"), /╰.*╯\n.*zulu/);
+	// The transcript image hides the right sidebar image only in the inline layout.
+	host.fullscreenLayoutRoot.removeChild(side);
+	host.fullscreenLayoutRoot.addChild(side, { basis: 6 });
+	host.documentContainer.addChild(new Text("text\n".repeat(12) + image, 0, 0));
+	render();
+	assert.match(render()[13]!, /zulu/);
+	assert.equal(host.renderer.renderRequested, false);
+	host.documentContainer.clear();
+	side.setText("side\n".repeat(16));
+	assert.match(render()[11]!, /^├.*branch.*┤side/);
 });
 
 test("narrow, short and ambiguous layouts keep the list inline until it fits", async (t) => {
+	const { refreshSearch } = TuiAltScreen.prototype as unknown as { refreshSearch: () => boolean };
 	const { host, editor, type, render } = await completionHost(t);
 	await type("/");
 	assert.match(render()[11]!, /^├─+┤$/);
@@ -108,19 +126,27 @@ test("narrow, short and ambiguous layouts keep the list inline until it fits", a
 	assert.match(render()[11]!, /^├─+┤$/);
 	editor.setAutocompleteMaxVisible(10);
 	await type("z");
-	render(10);
 	for (let rows = 10; rows < 17; rows++) assert.match(render(rows).join("\n"), /╰.*╯\n.*zulu/);
 	assert.match(render(17)[12]!, /^├─+┤$/);
-	host.editorContainer.addChild(new Spacer(1));
-	render(17);
-	assert.equal(host.ui.hasOverlay(), false);
+	const spacer = new Spacer(1);
+	host.editorContainer.addChild(spacer);
 	assert.match(render(17).join("\n"), /zulu/);
+	host.editorContainer.removeChild(spacer);
+	host.renderer.refreshSearch = refreshSearch.bind(host.renderer);
+	render(17);
+	assert.match(render(17)[12]!, /^├─+┤$/);
+	delete host.renderer.refreshSearch;
+	const below = new Spacer(14);
+	host.widgetContainerBelow.addChild(below);
+	assert.doesNotMatch(render(17).join("\n"), /├/);
+	host.widgetContainerBelow.removeChild(below);
+	assert.match(render(17)[12]!, /^├─+┤$/);
 });
 
 test("native @ completion rejects cursor drift and pending edits, then accepts Tab", {
 	skip: spawnSync("fd", ["--version"]).status !== 0,
 }, async (t) => {
-	const { editor, render, mouse, type } = await completionHost(t);
+	const { editor, controller, render, mouse, type } = await completionHost(t);
 	const directory = temporaryDirectory(t, "open-tui-files-");
 	for (const name of ["git.ts", "gist.ts"]) writeFileSync(join(directory, name), "", "utf8");
 	editor.setAutocompleteProvider(new CombinedAutocompleteProvider([], directory, "fd"));
@@ -128,20 +154,31 @@ test("native @ completion rejects cursor drift and pending edits, then accepts T
 	const refresh = async () => {
 		editor.requestAutocomplete({ force: false, explicitTab: true });
 		await editor.autocompleteRequestTask;
-		assert.match(render()[9]!, /git\.ts/);
+	};
+	const click = (move = false) => {
+		render();
+		mouse(4, 9);
+		if (move) editor.handleInput("\x1b[D");
+		mouse(4, 9, 0, true);
+		return editor.getText().trim();
 	};
 	await refresh();
-	mouse(4, 9);
-	editor.handleInput("\x1b[D");
-	mouse(4, 9, 0, true);
-	assert.equal(editor.getText(), "@g");
-	editor.handleInput("\x1b[C");
 	editor.handleInput("i");
 	assert.ok(editor.autocompleteDebounceTimer);
-	render();
-	mouse(4, 9);
-	mouse(4, 9, 0, true);
-	assert.equal(editor.getText(), "@gi");
+	controller.setFloatingAutocomplete(false);
+	controller.setFloatingAutocomplete(true);
+	assert.match(render()[9]!, /git\.ts/);
+	// The old list was first rendered during debounce. Returning to the same text cannot validate it.
+	editor.handleInput("s");
+	editor.handleInput("\x7f");
+	editor.cancelAutocompleteRequest();
+	assert.equal(click(), "@gi");
+	await refresh();
+	assert.equal(click(true), "@gi");
+	editor.handleInput("\x1b[C");
+	await refresh();
+	assert.match(click(), /^@?git\.ts$/);
+	editor.setText("@g");
 	await refresh();
 	await type("\t");
 	assert.match(editor.getText().trim(), /^@?git\.ts$/);
@@ -176,8 +213,8 @@ test("popup handles wheel and clicks without stealing focus or trapping transcri
 });
 
 test("Copy skips only the completion overlay and synchronous mode switches release it", async (t) => {
-	const proto = TuiAltScreen.prototype as unknown as { compositeScrollToEndIndicator: unknown };
-	const original = proto.compositeScrollToEndIndicator;
+	const proto = TuiAltScreen.prototype as unknown as { compositeScrollToEndIndicator: unknown; refreshSearch: unknown };
+	const { compositeScrollToEndIndicator, refreshSearch } = proto;
 	const { host, editor, controller, render, type, mouse } = await completionHost(t);
 	const copied: string[] = [];
 	const copy = (text: string) => copied.push(text);
@@ -197,7 +234,7 @@ test("Copy skips only the completion overlay and synchronous mode switches relea
 	assert.deepEqual(copied, ["/"]);
 	other.hide();
 	controller.setFloatingAutocomplete(false);
-	assert.equal(proto.compositeScrollToEndIndicator, original);
+	assert.equal(proto.compositeScrollToEndIndicator, compositeScrollToEndIndicator);
 	assert.equal(host.renderer.hasOverlayEntries, false);
 	controller.setFloatingAutocomplete(true);
 	const switchMode = () => host.switchTuiMode("regular", false, false);
@@ -217,5 +254,7 @@ test("Copy skips only the completion overlay and synchronous mode switches relea
 	controller.cleanup();
 	assert.equal(host.renderer.hasOverlayEntries, false);
 	assert.equal(Object.hasOwn(editor, "cancelAutocomplete"), false);
-	assert.equal(proto.compositeScrollToEndIndicator, original);
+	assert.equal(Object.hasOwn(editor, "applyAutocompleteSuggestions"), false);
+	assert.equal(proto.compositeScrollToEndIndicator, compositeScrollToEndIndicator);
+	assert.equal(proto.refreshSearch, refreshSearch);
 });
