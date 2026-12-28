@@ -1,11 +1,21 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.2] - 2026-12-28
+
+### Added
+
+- Add an opt-in fullscreen floating autocomplete popup (**Completion position** / `floatingAutocomplete`) that docks above the framed editor without shifting the layout, with automatic inline fallback (#136).
+
+### Changed
+
+- Optimize Git status, project runtime detection, and footer/editor rendering hot paths, using a single `git status --porcelain=v2` query with automatic `v1` fallback (#135).
 
 ### Fixed
 
-- Stop `/open-tui` from replacing an `open-tui.json` that could not be read or parsed with default settings.
-- Load an `open-tui.json` that starts with a byte order mark, and treat an empty file as no overrides.
+- Render Markdown and separate independent thinking blocks in thinking peek while preserving ANSI styles across clipped tails (#134).
+- Reserve thinking-peek rows beneath live minimal tool groups to prevent UI jumps while streaming (#133).
+- Stop `/open-tui` from replacing an `open-tui.json` that could not be read or parsed with default settings (#127).
+- Load an `open-tui.json` that starts with a byte order mark, and treat an empty file as no overrides (#127).
 
 ## [0.5.1] - 2026-12-22
 
