@@ -43,6 +43,21 @@ function spaceFooterIcon(glyph: string): string {
 		: glyph;
 }
 
+const SPACED_GLYPHS = new WeakMap<IconGlyphs, IconGlyphs>();
+
+function resolveFooterGlyphs(mode: OpenTuiConfig["icons"]["mode"], nerdSpacing: boolean): IconGlyphs {
+	const base = resolveGlyphs(mode);
+	if (!nerdSpacing) return base;
+	let spaced = SPACED_GLYPHS.get(base);
+	if (!spaced) {
+		spaced = Object.fromEntries(
+			Object.entries(base).map(([key, glyph]) => [key, spaceFooterIcon(glyph)]),
+		) as unknown as IconGlyphs;
+		SPACED_GLYPHS.set(base, spaced);
+	}
+	return spaced;
+}
+
 function renderBar(theme: Theme, pct: number, barWidth: number, ascii: boolean): string {
 	const filled = Math.max(0, Math.min(barWidth, Math.round((pct / 100) * barWidth)));
 	const empty = barWidth - filled;
@@ -348,6 +363,7 @@ function fitContributedRow(
 	width: number,
 	theme: Theme,
 ): InlineFooterLine | undefined {
+	if (contributions.length === 0) return undefined;
 	let contributed = false;
 	const collect = (side: FooterSide): PrioritizedSegment[] => {
 		const parts: PrioritizedSegment[] = [];
@@ -390,47 +406,37 @@ function alignContributedRow(line: InlineFooterLine, width: number, theme: Theme
 	return alignRight(line.left, line.right, width, theme);
 }
 
-function renderFooterContent(
+function pickAnchorParts(
+	anchors: readonly FooterBuiltinSegment[],
+	builtins: Partial<Record<FooterBuiltinSegment, PrioritizedSegment>>,
+): PrioritizedSegment[] {
+	const parts: PrioritizedSegment[] = [];
+	for (const anchor of anchors) {
+		const seg = builtins[anchor];
+		if (seg) parts.push(seg);
+	}
+	return parts;
+}
+
+function buildFooterParts(
 	ctx: ExtensionContext,
-	getState: () => FooterState,
-	getConfig: () => OpenTuiConfig,
-	getModelMeta: () => ModelMeta,
+	state: FooterState,
+	config: OpenTuiConfig,
+	meta: ModelMeta,
 	theme: Theme,
 	footerData: FooterDataLike,
 	width: number,
 	getLiveTps: () => LiveTps | null,
 	getExtensionSegments: () => readonly RegisteredFooterSegment[],
-): { mainLines: [string, string]; inlineLines: InlineFooterLines; extensionLines: string[] } {
-	if (width <= 0) {
-		return {
-			mainLines: ["", ""],
-			inlineLines: {
-				top: { left: "", right: "" },
-				bottom: { left: "", right: "" },
-			},
-			extensionLines: [],
-		};
-	}
-
-	const state = getState();
-	const config = getConfig();
+	glyphs: IconGlyphs,
+) {
 	const segments = config.footerSegments;
-	const glyphs = { ...resolveGlyphs(config.icons.mode) };
-	if (segments.nerdIconSpacing) {
-		for (const key of Object.keys(glyphs) as (keyof IconGlyphs)[]) {
-			glyphs[key] = spaceFooterIcon(glyphs[key]);
-		}
-	}
-	const meta = getModelMeta();
 	const totals = getUsageTotals(ctx);
 	const builtins: Partial<Record<FooterBuiltinSegment, PrioritizedSegment>> = {};
 	const contributions = segments.extensionSegments
 		? getExtensionSegments().filter((segment) => visibleWidth(segment.text) > 0)
 		: [];
 
-	const leftParts: PrioritizedSegment[] = [];
-	const inlineTopLeftParts: PrioritizedSegment[] = [];
-	const inlineTopRightParts: PrioritizedSegment[] = [];
 	if (segments.cwd) {
 		const maxCwd = Math.min(30, Math.max(10, Math.floor(width * 0.4)));
 		const cwd = ctx.sessionManager.getCwd();
@@ -443,7 +449,7 @@ function renderFooterContent(
 		const compactPath = full ? truncatePath(safeCwd, maxCwd) : truncateToWidth(safeBasename, maxCwd, "...");
 		const cwdPrefix = `${theme.fg("mdLink", glyphs.cwd)} `;
 		const accent = (text: string) => theme.fg("accent", text);
-		leftParts.push({
+		builtins.cwd = {
 			text: `${cwdPrefix}${accent(displayPath)}`,
 			compactText: `${cwdPrefix}${accent(compactPath)}`,
 			priority: 4,
@@ -455,99 +461,56 @@ function renderFooterContent(
 				}
 				return `${cwdPrefix}${accent(full ? truncatePath(safeCwd, pathWidth) : truncateToWidth(safeBasename, pathWidth, "..."))}`;
 			},
-		});
-		inlineTopRightParts.push(leftParts.at(-1)!);
-		builtins.cwd = leftParts.at(-1)!;
+		};
 	}
 	if (segments.hostname) {
 		const shortHost = sanitizeTerminalText(shortHostname(osHostname()));
 		if (shortHost) {
-			leftParts.push({
-				text: `${theme.fg("dim", glyphs.host)} ${theme.fg("accent", shortHost)}`,
-				priority: 3,
-			});
-			inlineTopRightParts.push(leftParts.at(-1)!);
-			builtins.hostname = leftParts.at(-1)!;
+			builtins.hostname = { text: `${theme.fg("dim", glyphs.host)} ${theme.fg("accent", shortHost)}`, priority: 3 };
 		}
 	}
-	const rawSessionName = ctx.sessionManager.getSessionName();
-	const sessionName = rawSessionName ? sanitizeTerminalText(rawSessionName) : "";
-	if (sessionName) {
-		const sessionPart: PrioritizedSegment = {
-			text: `${theme.fg("dim", glyphs.session)} ${theme.fg("text", truncateToWidth(sessionName, 24, theme.fg("dim", "...")))}`,
-			priority: 2,
-		};
-		if (segments.sessionName) {
-			leftParts.push(sessionPart);
-			inlineTopLeftParts.push(sessionPart);
-			builtins.sessionName = sessionPart;
+	if (segments.sessionName) {
+		const rawSessionName = ctx.sessionManager.getSessionName();
+		const sessionName = rawSessionName ? sanitizeTerminalText(rawSessionName) : "";
+		if (sessionName) {
+			builtins.sessionName = {
+				text: `${theme.fg("dim", glyphs.session)} ${theme.fg("text", truncateToWidth(sessionName, 24, theme.fg("dim", "...")))}`,
+				priority: 2,
+			};
 		}
 	}
 	const gitSeg = renderGitSegment(theme, state.git, glyphs, segments);
-	if (gitSeg) {
-		leftParts.push(gitSeg);
-		inlineTopLeftParts.push(gitSeg);
-		builtins.git = gitSeg;
-	}
+	if (gitSeg) builtins.git = gitSeg;
 	if (segments.runtime) {
 		const runtimeSeg = renderRuntimeSegment(theme, state.runtime, config.icons.mode, segments.nerdIconSpacing);
-		if (runtimeSeg) {
-			leftParts.push({ text: runtimeSeg, priority: 0 });
-			inlineTopRightParts.push(leftParts.at(-1)!);
-			builtins.runtime = leftParts.at(-1)!;
-		}
+		if (runtimeSeg) builtins.runtime = { text: runtimeSeg, priority: 0 };
 	}
 	const timerSeg = renderTimerSegment(theme, state, glyphs);
 	if (timerSeg) {
-		const liveTps = state.workingSince !== undefined && segments.liveTps
-			? getLiveTps()
-			: null;
+		const liveTps = state.workingSince !== undefined && segments.liveTps ? getLiveTps() : null;
 		const text = liveTps === null
 			? timerSeg
 			: `${timerSeg} ${theme.fg("dim", "·")} ${theme.fg(liveTps.stale ? "dim" : "accent", `${glyphs.speed} ~${Math.round(liveTps.tps)} tok/s`)}`;
 		// Narrow widths shed the live TPS before the timer itself.
-		leftParts.push({ text, compactText: liveTps === null ? undefined : timerSeg, priority: 3 });
-		inlineTopRightParts.push(leftParts.at(-1)!);
-		builtins.timer = leftParts.at(-1)!;
+		builtins.timer = { text, compactText: liveTps === null ? undefined : timerSeg, priority: 3 };
 	}
 
 	// The context bar competes with the left segments for the same row:
 	// full bar first, then the compact icon+pct form, then dropped.
-	let contextText = "";
-	let contextCompact: string | undefined;
 	if (segments.context) {
-		// One lookup per render (cached across frames for physical models, see getContextUsageCached).
 		const contextUsage = getContextUsageCached(ctx);
-		contextText = renderContextBar(theme, ctx, contextUsage, width, glyphs, config.icons.mode, segments.contextBar);
-		const compact = renderContextCompact(theme, ctx, contextUsage, glyphs, segments.contextBar);
-		if (compact && visibleWidth(compact) < visibleWidth(contextText)) {
-			contextCompact = compact;
+		const contextText = renderContextBar(theme, ctx, contextUsage, width, glyphs, config.icons.mode, segments.contextBar);
+		if (contextText) {
+			const compact = renderContextCompact(theme, ctx, contextUsage, glyphs, segments.contextBar);
+			builtins.context = {
+				text: contextText,
+				compactText: compact && visibleWidth(compact) < visibleWidth(contextText) ? compact : undefined,
+				priority: 0,
+			};
 		}
 	}
-	const allParts: PrioritizedSegment[] = [...leftParts];
-	if (contextText) {
-		// Context sheds with runtime, before git/session/host/timer/cwd.
-		allParts.push({ text: contextText, compactText: contextCompact, priority: 0 });
-		// Context stays at the far right; cwd is the first item in this group.
-		inlineTopRightParts.push({ text: contextText, compactText: contextCompact, priority: 0 });
-		builtins.context = allParts.at(-1)!;
-	}
 
-	const fitted = fitSegmentsByPriority(allParts, width, theme.fg("dim", "..."));
-	const fittedContext = contextText ? fitted.pop() ?? "" : "";
-	const contributedTop = fitContributedRow(1, "plain", builtins, contributions, width, theme);
-	const plainLeft = fitted.filter(Boolean).join(" ");
-	// With no right block, an exactly fitted status must not lose its closing bracket.
-	const line1 = contributedTop ? alignContributedRow(contributedTop, width, theme)
-		: fittedContext ? alignRight(plainLeft, fittedContext, width, theme)
-			: plainLeft + " ".repeat(Math.max(0, width - visibleWidth(plainLeft)));
-
-	const inlineSeparator = theme.fg("dim", " · ");
-	const inlineTop = fitContributedRow(1, "inline", builtins, contributions, width, theme)
-		?? fitRowSides(inlineTopLeftParts, inlineTopRightParts, width, theme, inlineSeparator, inlineSeparator, "input");
-
-	const modelParts: string[] = [];
-	modelParts.push(theme.fg("mdLink", glyphs.model));
+	const modelParts: string[] = [theme.fg("mdLink", glyphs.model)];
 	const provider = meta.provider ? sanitizeTerminalText(meta.provider) : "";
 	if (provider && provider !== "Unknown") {
 		modelParts.push(theme.fg(providerColor(sanitizeTerminalText(ctx.model?.provider ?? "none")), provider));
@@ -576,16 +539,8 @@ function renderFooterContent(
 		}
 	}
 	const contributedBottom = fitContributedRow(2, "plain", builtins, contributions, width, theme);
-	const inlineBottom = contributedBottom ?? fitInlineLine(modelBlock, statsBlock, width, theme);
-	const line2 = contributedBottom
-		? alignContributedRow(contributedBottom, width, theme)
-		: alignRight(inlineBottom.left, inlineBottom.right, width, theme);
-	const mainLines: [string, string] = [line1, line2]
-		.map((line) => truncateToWidth(line, width, theme.fg("dim", "..."))) as [string, string];
-	const extensionLines = segments.extensionStatusesInMainRow
-		? []
-		: renderExtensionStatusLines(theme, statuses, glyphs, width);
-	return { mainLines, inlineLines: { top: inlineTop, bottom: inlineBottom }, extensionLines };
+	const bottom = contributedBottom ?? fitInlineLine(modelBlock, statsBlock, width, theme);
+	return { builtins, contributions, statuses, contributedBottom, bottom };
 }
 
 export function installFooter(
@@ -606,19 +561,24 @@ export function installFooter(
 			hooks.scheduleGitRefresh();
 			tui.requestRender();
 		});
-		const getContent = (width: number) => renderFooterContent(
-			ctx,
-			getState,
-			getConfig,
-			getModelMeta,
-			theme,
-			footerData,
-			width,
-			hooks.getLiveTps ?? (() => null),
-			hooks.getExtensionSegments ?? (() => []),
-		);
+		const liveTps = hooks.getLiveTps ?? (() => null);
+		const extSegments = hooks.getExtensionSegments ?? (() => []);
 
-		renderInline = (width) => getContent(width).inlineLines;
+		renderInline = (width) => {
+			if (width <= 0) return { top: { left: "", right: "" }, bottom: { left: "", right: "" } };
+			const config = getConfig();
+			const glyphs = resolveFooterGlyphs(config.icons.mode, config.footerSegments.nerdIconSpacing);
+			const { builtins, contributions, bottom } = buildFooterParts(
+				ctx, getState(), config, getModelMeta(), theme, footerData, width, liveTps, extSegments, glyphs,
+			);
+			const sep = theme.fg("dim", " · ");
+			const top = fitContributedRow(1, "inline", builtins, contributions, width, theme) ?? fitRowSides(
+				pickAnchorParts(FOOTER_ANCHORS.inline[1].left, builtins),
+				pickAnchorParts(FOOTER_ANCHORS.inline[1].right, builtins),
+				width, theme, sep, sep, "input",
+			);
+			return { top, bottom };
+		};
 
 		return {
 			dispose() {
@@ -632,9 +592,47 @@ export function installFooter(
 			invalidate() {},
 			render(width: number): string[] {
 				if (width <= 0) return [""];
-				const { mainLines, extensionLines } = getContent(width);
-				const inline = getConfig().inlineFooter && (hooks.canEmbedInEditor?.() ?? true);
-				return inline ? extensionLines : [...mainLines, ...extensionLines];
+				const config = getConfig();
+				const segments = config.footerSegments;
+				const inline = config.inlineFooter && (hooks.canEmbedInEditor?.() ?? true);
+				if (inline) {
+					if (!segments.extensionStatuses || segments.extensionStatusesInMainRow) return [];
+					const statuses = collectExtensionStatuses(footerData);
+					if (statuses.length === 0) return [];
+					return renderExtensionStatusLines(
+						theme, statuses, resolveFooterGlyphs(config.icons.mode, segments.nerdIconSpacing), width,
+					);
+				}
+				const glyphs = resolveFooterGlyphs(config.icons.mode, segments.nerdIconSpacing);
+				const { builtins, contributions, statuses, contributedBottom, bottom } = buildFooterParts(
+					ctx, getState(), config, getModelMeta(), theme, footerData, width, liveTps, extSegments, glyphs,
+				);
+				const ellipsis = theme.fg("dim", "...");
+				const contributedTop = fitContributedRow(1, "plain", builtins, contributions, width, theme);
+				let line1: string;
+				if (contributedTop) {
+					line1 = alignContributedRow(contributedTop, width, theme);
+				} else {
+					const allParts = pickAnchorParts(FOOTER_ANCHORS.plain[1].left, builtins);
+					if (builtins.context) allParts.push(builtins.context);
+					const fitted = fitSegmentsByPriority(allParts, width, ellipsis);
+					const fittedContext = builtins.context ? fitted.pop() ?? "" : "";
+					const plainLeft = fitted.filter(Boolean).join(" ");
+					// With no right block, an exactly fitted status must not lose its closing bracket.
+					line1 = fittedContext ? alignRight(plainLeft, fittedContext, width, theme)
+						: plainLeft + " ".repeat(Math.max(0, width - visibleWidth(plainLeft)));
+				}
+				const line2 = contributedBottom
+					? alignContributedRow(contributedBottom, width, theme)
+					: alignRight(bottom.left, bottom.right, width, theme);
+				const extensionLines = segments.extensionStatusesInMainRow
+					? []
+					: renderExtensionStatusLines(theme, statuses, glyphs, width);
+				return [
+					truncateToWidth(line1, width, ellipsis),
+					truncateToWidth(line2, width, ellipsis),
+					...extensionLines,
+				];
 			},
 		};
 	});

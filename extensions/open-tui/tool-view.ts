@@ -601,12 +601,21 @@ export function createCompactRenderers(
 	generic = false,
 	summarizeExtension = summarizeGeneric,
 	fff?: "grep" | "find",
+	pulseIntervalMs = 1000,
 ): ToolRenderers {
 	const label = toolLabel(toolName);
 	const isShell = !generic && (toolName === "bash" || toolName === "powershell");
 	const isCodemode = !generic && toolName === "codemode";
 	const isToolSearch = !generic && toolName === "tool_search";
 	const lazyNative = generic || isCodemode || isToolSearch;
+	const timed = isShell || lazyNative;
+	const summarize = (result: ToolResult, args: Args, durationMs?: number, isError?: boolean) => {
+		const duration = timed && durationMs !== undefined ? ` · ${formatElapsed(durationMs)}` : "";
+		if (isError) return summarizeError(generic ? "" : toolName, result, duration);
+		return generic ? summarizeExtension(result, duration)
+			: isCodemode ? summarizeCodemode(result, duration)
+				: summarizeResult(toolName, result, args) + duration;
+	};
 	const nativeShell = native?.renderShell;
 	const renderNativeCall: RenderCall | undefined = native?.renderCall
 		?? (lazyNative ? (args, theme) => genericCall(toolName, args, theme) : undefined);
@@ -636,7 +645,7 @@ export function createCompactRenderers(
 					row.pulse = setInterval(() => {
 						row.pulseBright = !row.pulseBright;
 						context.invalidate();
-					}, 1000);
+					}, pulseIntervalMs);
 					row.pulse.unref();
 				}
 			} else {
@@ -708,12 +717,8 @@ export function createCompactRenderers(
 					row.preview = { source, path, colors: theme.colors, render: prepareToolPreview(toolName, source, path, theme) };
 				}
 			}
-			const timed = isShell || lazyNative;
 			const duration = timed && context.durationMs !== undefined ? ` · ${formatElapsed(context.durationMs)}` : "";
-			const summary = partial ? "" : context.isError
-				? summarizeError(generic ? "" : toolName, result, duration)
-				: generic ? summarizeExtension(result, duration) : isCodemode ? summarizeCodemode(result, duration)
-					: summarizeResult(toolName, result, args) + duration;
+			const summary = partial ? "" : summarize(result, args, context.durationMs, context.isError);
 			const tail = partial && isShell ? tailResultLines(result, LIVE_TAIL_LINES) : [];
 			const calls = isCodemode ? codemodeCalls(result) : [];
 			const body = isCodemode && !partial ? context.isError
@@ -754,14 +759,7 @@ export function createCompactRenderers(
 		toolName,
 		generic,
 		fffKind: fff,
-		summarize(result, args, durationMs, isError) {
-			const timed = isShell || lazyNative;
-			const duration = timed && durationMs !== undefined ? ` · ${formatElapsed(durationMs)}` : "";
-			if (isError) return summarizeError(generic ? "" : toolName, result, duration);
-			return generic ? summarizeExtension(result, duration)
-				: isCodemode ? summarizeCodemode(result, duration)
-					: summarizeResult(toolName, result, args) + duration;
-		},
+		summarize,
 		isCancelled(result) {
 			return isCodemode && codemodeCalls(result).some((call) => call.status === "cancelled");
 		},
@@ -778,7 +776,12 @@ const OWNED_TOOLS = new Set(Object.keys(TOOL_LABELS));
  * Display-only: Pi's tools, execution, arguments and results are untouched. The configuration is
  * read when Pi builds a row, so changing it affects new rows only.
  */
-export function registerToolView(pi: ExtensionAPI, getView: () => ToolViewConfig, glyphs: () => IconGlyphs): void {
+export function registerToolView(
+	pi: ExtensionAPI,
+	getView: () => ToolViewConfig,
+	glyphs: () => IconGlyphs,
+	pulseIntervalMs = 1000,
+): void {
 	const running = new Map<string, RowState | undefined>();
 	pi.on("tool_execution_start", (event) => { running.set(event.toolCallId, undefined); });
 	pi.on("tool_execution_end", (event) => {
@@ -800,10 +803,10 @@ export function registerToolView(pi: ExtensionAPI, getView: () => ToolViewConfig
 		const sourceInfo = OWNED_TOOLS.has(toolName) || view.extensionTools && FFF_TOOLS.has(toolName)
 			? pi.getAllTools().find((tool) => tool.name === toolName)?.sourceInfo : undefined;
 		const builtin = OWNED_TOOLS.has(toolName) && sourceInfo?.source === "builtin";
-		if (builtin) return native || toolName === "tool_search" ? createCompactRenderers(toolName, native, glyphs, running) : native;
+		if (builtin) return native || toolName === "tool_search" ? createCompactRenderers(toolName, native, glyphs, running, false, summarizeGeneric, undefined, pulseIntervalMs) : native;
 		if (!view.extensionTools) return native;
 		const fff = fffKind(toolName, sourceInfo);
 		return createCompactRenderers(toolName, native, glyphs, running, true,
-			fff ? (result, duration) => summarizeFff(fff, result, duration) : summarizeGeneric, fff);
+			fff ? (result, duration) => summarizeFff(fff, result, duration) : summarizeGeneric, fff, pulseIntervalMs);
 	});
 }

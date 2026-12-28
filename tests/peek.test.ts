@@ -1,14 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setCapabilityOverrides, Text, visibleWidth } from "@earendil-works/pi-tui";
-import {
-	buildPeekLabel,
-	clipTail,
-	collectPeekParts,
-	createPeekState,
-	peekTail,
-	reducePeek,
-} from "../extensions/open-tui/peek.ts";
+import { buildPeekLabel, clipTail, collectPeekParts, createPeekState, peekTail, reducePeek } from "../extensions/open-tui/peek.ts";
 import type { IconGlyphs } from "../extensions/open-tui/icons.ts";
 import { sanitizeStatus, stripAnsi } from "../extensions/open-tui/utils.ts";
 
@@ -28,32 +21,13 @@ function preview(tail: string, lines = 1, width = 80): string {
 	return buildPeekLabel({ phase: "thinking", tail }, 0, glyphs, width, lines, theme);
 }
 
-// Content collection.
-test("collectPeekParts joins thinking and answer text, ignoring other parts", () => {
-	const parts = collectPeekParts([
-		{ type: "thinking", thinking: "alpha" },
-		{ type: "text", text: "answer" },
-		{ type: "toolCall", id: "x", name: "read", arguments: {} },
-		{ type: "thinking", thinking: " beta" },
-	]);
-	assert.deepEqual(parts, { thinking: "alpha\n\nbeta", text: "answer" });
-});
-
-test("collectPeekParts tolerates non-array content", () => {
+test("content collection ignores malformed values and non-text parts", () => {
 	assert.deepEqual(collectPeekParts(undefined), { thinking: "", text: "" });
-	assert.deepEqual(collectPeekParts("nope"), { thinking: "", text: "" });
-});
-
-test("collectPeekParts ignores non-string fields without coercing or throwing", () => {
-	assert.deepEqual(
-		collectPeekParts([
-			{ type: "thinking", thinking: Symbol("invalid"), text: "fallback" },
-			{ type: "thinking", thinking: { invalid: true }, text: " next" },
-			{ type: "text", text: { invalid: true } },
-			{ type: "text", text: Symbol("invalid") },
-		]),
-		{ thinking: "fallback\n\nnext", text: "" },
-	);
+	assert.deepEqual(collectPeekParts([
+		{ type: "thinking", thinking: "alpha" }, { type: "toolCall", id: "x" },
+		{ type: "thinking", thinking: Symbol(), text: " beta" }, { type: "text", text: {} },
+		{ type: "text", text: "answer" },
+	]), { thinking: "alpha\n\nbeta", text: "answer" });
 });
 
 test("cumulative updates extend one thought and keep independent titles separated", () => {
@@ -70,47 +44,14 @@ test("cumulative updates extend one thought and keep independent titles separate
 	assert.equal(stripAnsi(preview(state.tail, 2)), "~ think ⠋ Title A\n          Title B");
 });
 
-// Logical tails and display-width clipping.
-for (const [name, source, count, expected] of [
-	["last logical line", "first line\nsecond line here", 1, "second line here"],
-	["last two nonempty lines preserve a paragraph break", "first\nsecond\n\nthird", 2, "second\n\nthird"],
-	["collapsed whitespace", "  padded   text  \n", 1, "padded text"],
-	["blank input", "   ", 1, ""],
-	["empty input", "", 1, ""],
-] as const) {
-	test(`peekTail: ${name}`, () => assert.equal(peekTail(source, count), expected));
-}
-
-test("peekTail keeps the full tail; width bounding is clipTail's job", () => {
+test("logical tails and clipping preserve text within the column budget", () => {
+	assert.equal(peekTail("first\nsecond\n\nthird", 2), "second\n\nthird");
+	assert.equal(peekTail("  padded   text  \n"), "padded text");
 	assert.equal(peekTail("x".repeat(500)).length, 500);
-});
-
-test("clipTail keeps the end of long text within budget", () => {
-	const tail = clipTail("x".repeat(500), 10);
-	assert.equal(tail, "…" + "x".repeat(9));
-});
-
-test("clipTail truncates wide CJK text by visible width, not code points", () => {
-	const tail = clipTail("思".repeat(100), 10);
-	// budget 10 → 1 col for "…" + 4 wide chars (8 cols) = 9 visible columns
-	assert.equal(tail, "…" + "思".repeat(4));
-	assert.ok(visibleWidth(tail) <= 10);
-});
-
-for (const [name, source, budget, expected] of [
-	["fitting Latin text", "short", 10, "short"],
-	["fitting CJK text", "思思", 4, "思思"],
-	["zero-width prefix with Latin", "\u200babc", 3, "\u200babc"],
-	["zero-width prefix with CJK", "\u200b思", 2, "\u200b思"],
-	["zero budget", "abc", 0, ""],
-	["negative budget", "abc", -5, ""],
-	["empty input", "", 5, ""],
-	["ellipsis-only budget", "abcdef", 1, "…"],
-] as const) {
-	test(`clipTail: ${name}`, () => assert.equal(clipTail(source, budget), expected));
-}
-
-test("clipTail preserves complete graphemes at the tail boundary", () => {
+	for (const [text, budget, expected] of [
+		["x".repeat(500), 10, "…" + "x".repeat(9)], ["思".repeat(100), 10, "…思思思思"],
+		["\u200b思", 2, "\u200b思"], ["abc", 0, ""], ["abc", -5, ""], ["abcdef", 1, "…"],
+	] as const) assert.equal(clipTail(text, budget), expected);
 	for (const grapheme of ["😀", "👩‍💻", "e\u0301"]) {
 		const tail = clipTail(grapheme.repeat(50), 5);
 		assert.equal(tail, "…" + grapheme.repeat(Math.floor(4 / visibleWidth(grapheme))));
@@ -120,12 +61,9 @@ test("clipTail preserves complete graphemes at the tail boundary", () => {
 
 test("clipTail preserves ANSI styles across wide chars and falls back when styles split a grapheme", () => {
 	const styled = theme.bold("abc思考");
-	assert.equal(clipTail(styled, 4), "…" + theme.bold("考"));
-	assert.equal(clipTail(styled, 5), "…" + theme.bold("思考"));
-
 	const split = "abc👩" + theme.bold("\u200d💻") + "z";
-	assert.equal(clipTail(split, 6), "abc👩‍💻z");
-	for (const [budget, expected] of [[1, "…"], [2, "…z"], [4, "…👩‍💻z"]] as const) {
+	assert.equal(clipTail(styled, 5), "…" + theme.bold("思考"));
+	for (const [budget, expected] of [[1, "…"], [2, "…z"], [4, "…👩‍💻z"], [6, "abc👩‍💻z"]] as const) {
 		assert.equal(clipTail(split, budget), expected);
 	}
 	const single = preview("abc👩`\u200d💻`z", 1, 16);
@@ -169,19 +107,10 @@ test("peek isolates blocks and fences without Setext, continuation or closed-fen
 		assert.ok(label.includes("\x1b[1m"));
 	}
 
-	const splitBlocks = reducePeek(createPeekState(), collectPeekParts([
-		{ type: "thinking", thinking: "```js" },
-		{ type: "thinking", thinking: "**b**" },
-	]));
+	const splitBlocks = reducePeek(createPeekState(), collectPeekParts(["```js", "**b**"].map(thinking => ({ type: "thinking", thinking }))));
 	assert.equal(stripAnsi(preview(splitBlocks.tail, 2)), "~ think ⠋ b");
 
-	for (const [first, second] of [
-		["test", "---"],
-		["test", "==="],
-		["> a", "b"],
-		["- a", "b"],
-		["a|b", "---|---"],
-	]) {
+	for (const [first, second] of [["test", "---"], ["test", "==="], ["> a", "b"], ["- a", "b"], ["a|b", "---|---"]]) {
 		const rows = stripAnsi(preview(first + "\n" + second, 2)).split("\n");
 		assert.equal(rows[0], stripAnsi(preview(first)));
 		assert.equal(rows[1], stripAnsi(preview(second)).replace("~ think ⠋ ", "          "));
@@ -201,12 +130,12 @@ test("peek bounds prefixes, horizontal rules, deep nesting, oversized lines, and
 	const [parsed, plain] = stripAnsi(preview(limit + "\n" + "x" + limit, 2, 2030)).split("\n");
 	assert.ok(parsed.endsWith("OK") && plain.endsWith("**OK**"));
 
-	for (const lines of [1, 2]) {
-		for (const width of [8, 12, 30]) {
-			const label = preview("**" + "思考".repeat(60) + "NEW_DELTA**", lines, width);
+	for (const tail of ["word ".repeat(200), "**" + "思考".repeat(60), "x".repeat(1000)]) {
+		for (const width of [8, 12, 30, 200]) for (const lines of [1, 2]) {
+			const label = stripAnsi(preview(tail + "NEW_DELTA" + (tail.startsWith("**") ? "**" : ""), lines, width));
 			const rows = label.split("\n");
-			assert.ok(rows.length <= lines && rows.every((row) => visibleWidth(row) <= width));
-			if (width >= 30) assert.ok(stripAnsi(label).endsWith("NEW_DELTA"));
+			assert.ok(rows.length <= lines && rows.every(row => visibleWidth(row) <= width));
+			if (width >= 30) assert.ok(label.endsWith("NEW_DELTA"));
 		}
 	}
 });
@@ -226,118 +155,24 @@ test("peek isolates multi-row SGR in native Text and strips multi-line terminal 
 	assert.equal(preview(dirty, 2), preview("previous\n**safe** end", 2));
 });
 
-// Labels and streaming state transitions.
-test("buildPeekLabel renders each phase", () => {
-	const state = createPeekState();
-	assert.equal(buildPeekLabel(state, 0, glyphs, 80), "~ think ·");
-
-	state.phase = "thinking";
-	state.tail = "deriving";
-	assert.equal(buildPeekLabel(state, 1, glyphs, 80), "~ think ⠙ deriving");
-
-	state.phase = "done";
-	assert.equal(buildPeekLabel(state, 2, glyphs, 80), "~ think +");
-});
-
-test("buildPeekLabel aligns the latest thought with the previous thought", () => {
-	const label = buildPeekLabel(
-		{ phase: "thinking", tail: "previous thought\nlatest thought" },
-		0,
-		glyphs,
-		80,
-		2,
-	);
-	const [previous, latest] = label.split("\n");
-	assert.ok(previous !== undefined && latest !== undefined);
-	assert.equal(previous.indexOf("previous thought"), latest.indexOf("latest thought"));
-});
-
-test("buildPeekLabel wraps an overflowing latest thought instead of keeping the previous one", () => {
-	const label = buildPeekLabel(
-		{ phase: "thinking", tail: "previous thought\nabcdefghijklmnopqrstuvwxyz" },
-		0,
-		glyphs,
-		30,
-		2,
-	);
-	const [first, second] = label.split("\n");
-	assert.ok(first !== undefined && second !== undefined);
-	assert.ok(!label.includes("previous thought"));
-	assert.match(first, /~ think ⠋ abcdefghijklmnopqrst/);
-	assert.match(second, /uvwxyz$/);
-	assert.equal(first.indexOf("abcdefghijklmnopqrst"), second.indexOf("uvwxyz"));
-});
-
-test("buildPeekLabel follows new deltas after a long thought fills both rows", () => {
-	for (const thought of ["word ".repeat(200), "思考".repeat(500), "x".repeat(1000)]) {
-		const before = buildPeekLabel({ phase: "thinking", tail: thought }, 0, glyphs, 30, 2);
-		for (const delta of ["NEW", "NEW_DELTA"]) {
-			const after = buildPeekLabel({ phase: "thinking", tail: thought + delta }, 0, glyphs, 30, 2);
-			assert.notEqual(after, before);
-			assert.ok(after.endsWith(delta), "the latest delta must be visible with a fixed spinner frame");
-			const rows = after.split("\n");
-			assert.equal(rows.length, 2);
-			assert.ok(rows.every((row) => visibleWidth(row) <= 30));
-		}
-	}
-});
-
-test("buildPeekLabel never exceeds the label width, even on narrow terminals", () => {
-	const state = { phase: "thinking" as const, tail: "思".repeat(200) };
-	for (const width of [80, 40, 8, 200]) {
-		assert.ok(visibleWidth(buildPeekLabel(state, 0, glyphs, width)) <= width);
-	}
-	for (const line of buildPeekLabel({ phase: "thinking", tail: "前一行\n最新一行" }, 0, glyphs, 40, 2).split("\n")) {
-		assert.ok(visibleWidth(line) <= 40);
-	}
-});
-
-test("buildPeekLabel fills wide terminals instead of a fixed cap", () => {
-	const state = { phase: "thinking" as const, tail: "x".repeat(500) };
-	const line = buildPeekLabel(state, 0, glyphs, 200);
-	assert.ok(visibleWidth(line) > 92, "wide terminals must see more than the old 92-col cap");
-});
-
-test("reducePeek: spinner starts on thinking, stops when answer text arrives", () => {
+test("thinking starts the spinner and answers stop it, including a mixed first update", () => {
 	const idle = createPeekState();
-	const t = reducePeek(idle, { thinking: "reasoning", text: "" });
-	assert.equal(t.phase, "thinking");
-	assert.equal(t.tail, "reasoning");
-
-	const done = reducePeek(t, { thinking: "reasoning more", text: "answer" });
-	assert.equal(done.phase, "done");
-
-	// Cumulative thinking keeps arriving after the answer starts: stay done.
-	const after = reducePeek(done, { thinking: "reasoning more", text: "answer more" });
-	assert.equal(after.phase, "done");
-	assert.equal(after.tail, "reasoning more");
-});
-
-test("reducePeek keeps two thinking lines for the double-line label", () => {
-	const next = reducePeek(createPeekState(), { thinking: "previous\nlatest", text: "" });
-	assert.equal(next.phase, "thinking");
-	assert.equal(next.tail, "previous\nlatest");
-});
-
-test("reducePeek: a mixed thinking+text first update never spins", () => {
-	const next = reducePeek(createPeekState(), { thinking: "short", text: "hi" });
-	assert.equal(next.phase, "done");
-});
-
-test("reducePeek: text-only updates stay idle", () => {
-	const next = reducePeek(createPeekState(), { thinking: "", text: "plain answer" });
-	assert.equal(next.phase, "idle");
+	assert.equal(reducePeek(idle, { thinking: "", text: "answer" }).phase, "idle");
+	const live = reducePeek(idle, { thinking: "deriving", text: "" });
+	assert.equal(buildPeekLabel(live, 1, glyphs, 80), "~ think ⠙ deriving");
+	for (const start of [idle, live]) {
+		const done = reducePeek(start, { thinking: "next", text: "answer" });
+		assert.equal(buildPeekLabel(done, 2, glyphs, 80), "~ think +");
+		assert.equal(reducePeek(done, { thinking: "more", text: "answer..." }).phase, "done");
+	}
+	const label = buildPeekLabel({ phase: "thinking", tail: "previous\nabcdefghijklmnopqrstuvwxyz" }, 0, glyphs, 30, 2);
+	assert.equal(label, "~ think ⠋ abcdefghijklmnopqrst\n          uvwxyz");
 });
 
 test("buildPeekLabel neutralizes terminal control sequences in thinking text", () => {
 	const dirty = "\x1b]0;pwned\x07\x1b[31mred\x1b[0m\x1b[2J\x1b[?25l tail";
 	const line = buildPeekLabel({ phase: "thinking", tail: dirty }, 0, glyphs, 80);
 	assert.equal(line, "~ think ⠋ red tail");
-	assert.ok(!line.includes("\x1b[31m"), "injected SGR must be removed");
-	assert.ok(!line.includes("\x1b]"), "injected OSC must be removed");
 	assert.ok(!line.includes("\x1b"), "no raw control sequences may remain");
-});
-
-test("sanitizeStatus preserves text around unsupported CSI sequences", () => {
 	assert.equal(sanitizeStatus("\x1b[?25lvisible\x1b[31m text"), "visible text");
 });

@@ -322,8 +322,16 @@ function renderFrame(decoration: EditorDecoration, width: number): readonly stri
 	const topGaps: BorderGap[] = [];
 	const bottomGaps: BorderGap[] = [];
 	const inlineFooter = decoration.inlineFooter?.enabled() === true;
-	const renderInlineLine = (kind: "top" | "bottom", budget: number): InlineFooterLine | undefined =>
-		decoration.inlineFooter?.render(budget)?.[kind];
+	let cachedInlineBudget: number | undefined;
+	let cachedInlineLines: ReturnType<InlineFooterRenderer["render"]>;
+	const renderInlineLine = (kind: "top" | "bottom", budget: number): InlineFooterLine | undefined => {
+		if (!decoration.inlineFooter) return undefined;
+		if (cachedInlineBudget !== budget) {
+			cachedInlineBudget = budget;
+			cachedInlineLines = decoration.inlineFooter.render(budget);
+		}
+		return cachedInlineLines?.[kind];
+	};
 	result.push(inlineFooter
 		? inlineBorder(width, "top", borderPaint, (budget) => renderInlineLine("top", budget), baseLines[0], decoration.indicator, topGaps)
 		: roundedBorder(width, "top", borderPaint, baseLines[0], decoration.indicator, topGaps));

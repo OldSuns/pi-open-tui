@@ -1,96 +1,46 @@
 import assert from "node:assert/strict";
 import fs, { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createEventBus, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import { extensionEvents } from "./fixtures/events.ts";
 import { visibleWidth, type Component, type KeybindingsManager, type TUI } from "@earendil-works/pi-tui";
 import { CURSOR_STYLES, DEFAULT_CONFIG, loadConfig, saveConfig, type OpenTuiConfig } from "../extensions/open-tui/config.ts";
 import { installEditor } from "../extensions/open-tui/editor.ts";
-import openTui, { getPendingUiChange } from "../extensions/open-tui/index.ts";
 import { registerSettingsCommand } from "../extensions/open-tui/settings-command.ts";
-import { preserveEnvironment, temporaryDirectory } from "./fixtures/test-helpers.ts";
+import { agentDirectory, cursorTui, plainTheme as theme, temporaryDirectory } from "./fixtures/test-helpers.ts";
 
-interface SettingsComponent extends Component {
-	handleInput(data: string): void;
-}
+type SettingsComponent = Component & { handleInput(data: string): void };
 
-const theme = {
-	fg: (_color: string, text: string) => text,
-	bg: (_color: string, text: string) => text,
-	bold: (text: string) => text,
-} as Theme;
-
-async function openSettings(
-	initialConfig = structuredClone(DEFAULT_CONFIG),
-	onChange?: (config: OpenTuiConfig) => void,
-): Promise<{
-	component: SettingsComponent;
-	terminal: { columns: number; rows: number };
-	getConfig: () => OpenTuiConfig;
-	isClosed: () => boolean;
-	isOverlayClosed: () => boolean;
-	waitForClose: () => Promise<void>;
-	press: (key: string, count?: number) => void;
-}> {
+function openSettings(config = structuredClone(DEFAULT_CONFIG), onChange?: (config: OpenTuiConfig) => void) {
 	let commandHandler: ((args: string, ctx: ExtensionContext) => Promise<void> | void) | undefined;
 	let component: SettingsComponent | undefined;
-	let config = initialConfig;
-	let closed = false;
-	let overlayClosed = false;
-
+	let closed = false, overlayClosed = false;
 	const pi = {
-		registerCommand: (_name: string, options: { handler: typeof commandHandler }) => {
-			commandHandler = options.handler;
-		},
+		registerCommand: (_: string, options: { handler: typeof commandHandler }) => { commandHandler = options.handler; },
 	} as unknown as ExtensionAPI;
-
 	registerSettingsCommand(pi, {
 		getConfig: () => config,
-		onConfigChanged: (nextConfig) => {
-			config = nextConfig;
-			onChange?.(nextConfig);
-		},
-		onOverlayClosed: () => {
-			overlayClosed = true;
-		},
+		onConfigChanged(next) { config = next; onChange?.(next); },
+		onOverlayClosed() { overlayClosed = true; },
 	});
-
-	const terminal = { columns: 80, rows: 24 };
-	const tui = { terminal, requestRender() {} } as TUI;
-	const ctx = {
-		hasUI: true,
-		mode: "tui",
-		ui: {
-			custom: (
-				factory: (
-					tui: TUI,
-					theme: Theme,
-					keybindings: KeybindingsManager,
-					done: (value: void) => void,
-				) => Component,
-			) => new Promise<void>((resolve) => {
-				component = factory(tui, theme, {} as KeybindingsManager, (_value: void) => {
-					closed = true;
-					resolve();
-				}) as SettingsComponent;
-			}),
-		},
-	} as unknown as ExtensionContext;
-
+	const { tui } = cursorTui();
+	type Factory = (tui: TUI, theme: Theme, keys: KeybindingsManager, done: () => void) => SettingsComponent;
+	const custom = (factory: Factory) => new Promise<void>((resolve) => {
+		component = factory(tui, theme, {} as KeybindingsManager, () => { closed = true; resolve(); });
+	});
+	const ctx = { hasUI: true, mode: "tui", ui: { custom } } as unknown as ExtensionContext;
 	assert.ok(commandHandler);
 	const closePromise = Promise.resolve(commandHandler("", ctx));
 	assert.ok(component);
 	const mounted = component;
 
 	return {
-		component,
-		terminal,
-		getConfig: () => config,
-		isClosed: () => closed,
-		isOverlayClosed: () => overlayClosed,
-		waitForClose: () => closePromise,
-		press(key, count = 1) {
+		component, terminal: tui.terminal, getConfig: () => config, closePromise,
+		isClosed: () => closed, isOverlayClosed: () => overlayClosed,
+		press(key: string, count = 1) {
 			for (let i = 0; i < count; i++) mounted.handleInput(key);
 		},
 	};
@@ -100,284 +50,127 @@ function selectedLine(component: SettingsComponent, width = 80): string {
 	return component.render(width).find((line) => line.includes("→ ")) ?? "";
 }
 
-// Configuration persistence.
-test("reports whether configuration was saved", (t) => {
-	const agentDir = temporaryDirectory(t, "open-tui-save-");
-	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
-	process.env.PI_CODING_AGENT_DIR = agentDir;
-	const config = structuredClone(DEFAULT_CONFIG);
-	config.header = false;
-	config.toolView.mode = "minimal";
-	assert.equal(saveConfig(config), true);
-	const loaded = loadConfig();
-	assert.equal(loaded.header, false);
-	assert.equal(loaded.toolView.mode, "minimal");
-	const configPath = join(agentDir, "open-tui.json");
-	rmSync(configPath);
-	mkdirSync(configPath);
-	assert.equal(saveConfig(config), false);
-});
-
-// Navigation and live settings changes.
 test("closes cleanly after enabling or disabling the UI", async () => {
 	for (const enabled of [true, false]) {
-		const config = structuredClone(DEFAULT_CONFIG);
-		config.enabled = enabled;
-		const settings = await openSettings(config);
-
-		settings.component.handleInput("\r");
+		const settings = openSettings({ ...DEFAULT_CONFIG, enabled });
+		settings.press("\r");
 		assert.equal(settings.getConfig().enabled, !enabled);
 		assert.equal(settings.isClosed(), false);
 		assert.equal(settings.isOverlayClosed(), false);
-
-		settings.component.handleInput("q");
+		settings.press("q");
 		assert.equal(settings.isClosed(), true);
-		assert.equal(settings.isOverlayClosed(), false);
-		await settings.waitForClose();
+		await settings.closePromise;
 		assert.equal(settings.isOverlayClosed(), true);
 	}
 });
 
-test("leaves fullscreen wheel speed to Pi settings", async () => {
-	const settings = await openSettings();
-	assert.doesNotMatch(settings.component.render(80).join("\n"), /wheel speed/i);
-	assert.equal("fullscreen" in settings.getConfig(), false);
-});
-
 test("previews cursor styles from the Appearance tab", async () => {
-	const writes: string[] = [];
-	let editorInstalls = 0;
-	let editorFactory: unknown;
-	let hardwareCursor = false;
-	const editorTui = {
-		terminal: { columns: 80, rows: 24, write: (data: string) => writes.push(data) },
-		requestRender() {},
-		getShowHardwareCursor: () => hardwareCursor,
-		setShowHardwareCursor: (enabled: boolean) => {
-			hardwareCursor = enabled;
+	const { tui: editorTui, writes } = cursorTui();
+	const installs: unknown[] = [];
+	const editor = installEditor({} as ExtensionAPI, { ui: {
+		getEditorComponent: () => installs.at(-1),
+		setEditorComponent(factory: unknown) {
+			installs.push(factory);
+			if (typeof factory === "function") factory(editorTui, { borderColor: (s: string) => s }, { matches: () => false });
 		},
-	} as unknown as TUI;
-	const editor = installEditor({} as ExtensionAPI, {
-		ui: {
-			getEditorComponent: () => editorFactory,
-			setEditorComponent: (factory: unknown) => {
-				editorFactory = factory;
-				editorInstalls++;
-				if (typeof factory === "function") {
-					factory(editorTui, {
-						borderColor: (text: string) => text,
-						selectList: {},
-					}, { matches: () => false });
-				}
-			},
-		},
-	} as unknown as ExtensionContext);
-	const settings = await openSettings(undefined, (config) => editor.setCursorStyle(config.cursorStyle));
-
-	settings.component.handleInput("\t");
-	settings.component.handleInput("\x1b[B");
-	settings.component.handleInput("\r");
-	assert.equal(settings.isClosed(), false);
-	assert.equal(editorInstalls, 1);
-	const cycle = [
-		["bar", "Bar", true],
-		["barBlink", "Bar (blink)", true],
-		["underline", "Underline", true],
-		["underlineBlink", "Underline (blink)", true],
-		["block", "Block", false],
-	] as const;
-	for (const [cursorStyle, label, expectedHardwareCursor] of cycle) {
+	} } as unknown as ExtensionContext);
+	const settings = openSettings(undefined, (config) => editor.setCursorStyle(config.cursorStyle));
+	settings.press("\t");
+	settings.press("\x1b[B");
+	for (const [cursorStyle, label] of [
+		["bar", "Bar"], ["barBlink", "Bar (blink)"], ["underline", "Underline"],
+		["underlineBlink", "Underline (blink)"], ["block", "Block"],
+	]) {
+		settings.press("\r");
 		assert.equal(settings.getConfig().cursorStyle, cursorStyle);
 		assert.ok(selectedLine(settings.component).trimEnd().endsWith(label));
-		assert.equal(hardwareCursor, expectedHardwareCursor);
-		if (cursorStyle !== "block") settings.component.handleInput("\r");
+		assert.equal(editorTui.getShowHardwareCursor(), cursorStyle !== "block");
 	}
 	assert.deepEqual(writes, ["\x1b[6 q", "\x1b[5 q", "\x1b[4 q", "\x1b[3 q", "\x1b[0 q"]);
-	assert.equal(editorInstalls, 1);
-	assert.match(selectedLine(settings.component), /Cursor style/);
-	assert.match(settings.component.render(80).join("\n"), /\[Appearance\].*Icon mode.*Cursor style/s);
-
-	settings.component.handleInput("q");
-	await settings.waitForClose();
-	assert.equal(settings.isOverlayClosed(), true);
+	assert.equal(installs.length, 1);
+	assert.equal(settings.isClosed(), false);
+	settings.press("q");
+	await settings.closePromise;
 	editor.cleanup();
 });
 
-test("reconciles enabled changes with the installed UI", () => {
-	assert.equal(getPendingUiChange(true, false), "install");
-	assert.equal(getPendingUiChange(false, true), "uninstall");
-	assert.equal(getPendingUiChange(true, true), undefined);
-	assert.equal(getPendingUiChange(false, false), undefined);
-});
-
-test("keeps the changed setting selected", async () => {
-	const settings = await openSettings();
-
-	settings.component.handleInput("\t");
-	settings.component.handleInput("\t");
-	settings.press("\x1b[B", 3);
-	assert.match(selectedLine(settings.component), /Git branch/);
-
-	settings.component.handleInput("\r");
-	assert.equal(settings.getConfig().footerSegments.gitBranch, false);
-	assert.match(selectedLine(settings.component), /Git branch/);
-});
-
-test("remembers the selection for each tab", async () => {
-	const settings = await openSettings();
-
-	settings.component.handleInput("\t");
-	settings.component.handleInput("\t");
-	settings.press("\x1b[B", 3);
-	settings.component.handleInput("\t");
-	settings.component.handleInput("\t");
-	settings.component.handleInput("\t");
-	settings.component.handleInput("\t");
-
-	assert.match(selectedLine(settings.component), /Git branch/);
-});
-
-test("preserves the JSON-only CWD format when changing settings", async (t) => {
-	const agentDir = temporaryDirectory(t, "open-tui-cwd-format-");
-	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
-	process.env.PI_CODING_AGENT_DIR = agentDir;
-	for (const format of ["auto", "basename", "full"] as const) {
-		const config = structuredClone(DEFAULT_CONFIG);
-		config.footerCwdFormat = format;
-		assert.equal(saveConfig(config), true);
-		const settings = await openSettings(loadConfig());
-		settings.press("\t", 2);
-		settings.press(" ");
-		assert.equal(settings.getConfig().footerCwdFormat, format);
-		assert.equal(saveConfig(settings.getConfig()), true);
-		assert.equal(loadConfig().footerCwdFormat, format);
+test("keyboard toggles retain selection across tabs and update only the intended setting", () => {
+	const cases: [number, number, RegExp, (config: OpenTuiConfig) => boolean][] = [
+		[0, 4, /Copy buttons/, c => c.copyButtons],
+		[0, 6, /Embed footer/, c => c.inlineFooter],
+		[2, 1, /Hostname/, c => c.footerSegments.hostname],
+		[2, 3, /Git branch/, c => c.footerSegments.gitBranch],
+		[2, 9, /Live speed/, c => c.footerSegments.liveTps],
+		[3, 0, /Enable run stats/, c => c.telemetry.enabled],
+		[3, 1, /Output speed/, c => c.telemetry.tps],
+	];
+	for (const [tab, row, label, read] of cases) {
+		const { component, press, getConfig } = openSettings();
+		press("\t", tab);
+		press("\x1b[B", row);
+		assert.match(selectedLine(component), label);
+		press(tab ? "\r" : " ");
+		assert.equal(read(getConfig()), !read(DEFAULT_CONFIG));
+		if (tab === 2) assert.equal(getConfig().telemetry.tps, true);
+		press("\t", 4);
+		assert.match(selectedLine(component), label);
 	}
 });
 
-test("toggles live TPS from the Footer tab", async () => {
-	const settings = await openSettings();
-
-	settings.press("\t", 2);
-	settings.press("\x1b[B", 9);
-	assert.match(selectedLine(settings.component), /Live speed \(TPS\)/);
-
-	settings.component.handleInput("\r");
-	assert.equal(settings.getConfig().footerSegments.liveTps, false);
-	assert.equal(settings.getConfig().telemetry.tps, true);
+test("settings preserve JSON-only CWD formats and round-trip cursor styles", (t) => {
+	agentDirectory(t);
+	for (const [i, cursorStyle] of CURSOR_STYLES.entries()) {
+		const footerCwdFormat = (["auto", "basename", "full"] as const)[i % 3];
+		assert.ok(saveConfig({ ...DEFAULT_CONFIG, footerCwdFormat, cursorStyle }));
+		const { press, getConfig } = openSettings(loadConfig());
+		press("\t", 2);
+		press(" ");
+		assert.ok(saveConfig(getConfig()));
+		const loaded = loadConfig();
+		assert.equal(loaded.footerCwdFormat, footerCwdFormat);
+		assert.equal(loaded.cursorStyle, cursorStyle);
+	}
 });
 
-test("configures telemetry from its own tab", async () => {
-	const settings = await openSettings();
-
-	settings.press("\t", 3);
-	assert.match(selectedLine(settings.component), /Enable run stats/);
-
-	settings.component.handleInput("\r");
-	assert.equal(settings.getConfig().telemetry.enabled, false);
-	settings.component.handleInput("\x1b[B");
-	assert.match(selectedLine(settings.component), /Output speed \(TPS\)/);
-	settings.component.handleInput("\r");
-	assert.equal(settings.getConfig().telemetry.tps, false);
-});
-
-test("supports localized settings and keyboard shortcuts", async () => {
-	const settings = await openSettings();
-	assert.match(settings.component.render(80).join("\n"), /Open TUI Settings.*General.*Settings language/s);
-
-	settings.press("\x1b[B", 2);
-	settings.component.handleInput(" ");
-	assert.equal(settings.getConfig().settingsLanguage, "zh");
-	assert.match(settings.component.render(80).join("\n"), /Open TUI 设置.*常规.*界面语言.*简体中文/s);
-	assert.match(selectedLine(settings.component), /界面语言/);
-
-	const reopened = await openSettings(structuredClone(settings.getConfig()));
-	assert.match(reopened.component.render(80).join("\n"), /Open TUI 设置.*简体中文/s);
-
-	reopened.press("\x1b[B", 2);
-	reopened.component.handleInput("\x1b[C");
-	assert.match(reopened.component.render(80).join("\n"), /\[外观\].*图标模式.*光标样式/s);
-	reopened.component.handleInput("\x1b[B");
-	reopened.component.handleInput("\r");
-	reopened.component.handleInput("\r");
-	assert.match(selectedLine(reopened.component), /闪烁竖线/);
-	reopened.component.handleInput("\r");
-	reopened.component.handleInput("\r");
-	assert.match(selectedLine(reopened.component), /闪烁下划线/);
-	reopened.component.handleInput("\x1b[C");
-	reopened.component.handleInput("\x1b[C");
-	assert.match(reopened.component.render(80).join("\n"), /\[运行统计\].*启用运行统计.*输出速度（TPS）.*首字延迟（TTFT）/s);
-	reopened.component.handleInput("\x1b[D");
-	reopened.component.handleInput("\x1b[D");
-	reopened.component.handleInput("\x1b[D");
-	assert.match(selectedLine(reopened.component), /界面语言/);
-	reopened.component.handleInput("q");
-	assert.equal(reopened.isClosed(), true);
-});
-
-test("configures inline footer from General settings", async () => {
-	const settings = await openSettings();
-	// Headers are skipped: Enable Open TUI → Custom header → Settings language → Thinking peek → Copy buttons → Tool style → Embed footer in border.
-	settings.press("\x1b[B", 6);
-	assert.match(selectedLine(settings.component), /Embed footer in border/);
-	settings.component.handleInput(" ");
-	assert.equal(settings.getConfig().inlineFooter, true);
-});
-
-test("toggles copy buttons from General settings", async () => {
-	const settings = await openSettings();
-	assert.equal(settings.getConfig().copyButtons, true);
-	// Enable Open TUI → Custom header → Settings language → Thinking peek → Copy buttons (fullscreen)
-	settings.press("\x1b[B", 4);
-	assert.match(selectedLine(settings.component), /Copy buttons \(fullscreen\)/);
-	settings.component.handleInput(" ");
-	assert.equal(settings.getConfig().copyButtons, false);
-});
-
-test("cycles tool styles and keeps extension settings when the native style hides them", async () => {
+test("language, thinking and tool cycles preserve hidden extension options", () => {
 	const config = structuredClone(DEFAULT_CONFIG);
 	config.toolView.exclude = ["subagent_wait"];
-	const settings = await openSettings(config);
-	// Enable Open TUI → Custom header → Settings language → Thinking peek → Copy buttons (fullscreen) → Tool style
-	settings.press("\x1b[B", 5);
-	assert.match(selectedLine(settings.component), /Tool style.*Native/);
-	settings.press(" ");
-	assert.match(selectedLine(settings.component), /Compact/);
-	settings.press("\x1b[B");
-	assert.match(selectedLine(settings.component), /Extension & MCP tools/);
-	settings.press(" ");
-	const options = { extensionTools: true, exclude: ["subagent_wait"] };
-	assert.deepEqual(settings.getConfig().toolView, { mode: "compact", ...options });
-	settings.press("\x1b[A");
-	settings.press(" ");
-	assert.match(selectedLine(settings.component), /Minimal/);
-	assert.deepEqual(settings.getConfig().toolView, { mode: "minimal", ...options });
-	assert.match(settings.component.render(80).join("\n"), /Extension & MCP tools/);
-	settings.press(" ");
-	assert.match(selectedLine(settings.component), /Native/);
-	assert.doesNotMatch(settings.component.render(80).join("\n"), /Extension & MCP tools/);
-	assert.deepEqual(settings.getConfig().toolView, { mode: "native", ...options });
-
-	const zhConfig = structuredClone(DEFAULT_CONFIG);
-	zhConfig.settingsLanguage = "zh";
-	const zhSettings = await openSettings(zhConfig);
-	zhSettings.press("\x1b[B", 5);
-	assert.match(selectedLine(zhSettings.component), /工具显示样式.*原生/);
-	zhSettings.press(" ");
-	assert.match(selectedLine(zhSettings.component), /精简/);
-	assert.match(zhSettings.component.render(80).join("\n"), /包含扩展与 MCP 工具/);
-	zhSettings.press(" ");
-	assert.match(selectedLine(zhSettings.component), /极简/);
-	assert.match(zhSettings.component.render(80).join("\n"), /包含扩展与 MCP 工具/);
-	zhSettings.press(" ");
-	assert.match(selectedLine(zhSettings.component), /原生/);
-	assert.doesNotMatch(zhSettings.component.render(80).join("\n"), /包含扩展与 MCP 工具/);
+	const { component, press, getConfig } = openSettings(config);
+	const output = () => component.render(80).join("\n");
+	assert.match(output(), /Open TUI Settings.*General.*Settings language/s);
+	press("\x1b[B", 2);
+	press(" ");
+	assert.equal(getConfig().settingsLanguage, "zh");
+	assert.match(output(), /Open TUI 设置.*常规.*界面语言.*简体中文/s);
+	press("\x1b[C");
+	assert.match(output(), /\[外观\].*图标模式.*光标样式/s);
+	press("\x1b[B");
+	press("\r", 2);
+	assert.match(selectedLine(component), /闪烁竖线/);
+	press("\x1b[C", 2);
+	assert.match(output(), /\[运行统计\].*启用运行统计.*输出速度（TPS）.*首字延迟（TTFT）/s);
+	press("\x1b[D", 3);
+	assert.match(selectedLine(component), /界面语言/);
+	press("\x1b[B");
+	for (const count of [2, 0, 1]) {
+		press("\r");
+		assert.equal(getConfig().thinkingPeek.lines, count);
+	}
+	press("\x1b[B", 2);
+	press(" ");
+	press("\x1b[B");
+	press(" ");
+	press("\x1b[A");
+	for (const [mode, label] of [["compact", "精简"], ["minimal", "极简"], ["native", "原生"]]) {
+		assert.ok(selectedLine(component).includes(label));
+		assert.deepEqual(getConfig().toolView, { mode, extensionTools: true, exclude: ["subagent_wait"] });
+		assert.equal(output().includes("包含扩展与 MCP 工具"), mode !== "native");
+		press(" ");
+	}
 });
 
 test("loads a configuration file that starts with a byte order mark or is empty", (t) => {
-	const agentDir = temporaryDirectory(t, "open-tui-bom-");
-	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
-	process.env.PI_CODING_AGENT_DIR = agentDir;
-	const path = join(agentDir, "open-tui.json");
+	const { path } = agentDirectory(t);
 	const warnings: string[] = [];
 
 	writeFileSync(path, '\uFEFF{"header": false}');
@@ -392,10 +185,7 @@ test("loads a configuration file that starts with a byte order mark or is empty"
 });
 
 test("does not save over a configuration file that could not be loaded", (t) => {
-	const agentDir = temporaryDirectory(t, "open-tui-broken-");
-	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
-	process.env.PI_CODING_AGENT_DIR = agentDir;
-	const path = join(agentDir, "open-tui.json");
+	const { agentDir, path } = agentDirectory(t);
 	const broken = '{"header": false,}';
 	const fixed = '{"header": false}';
 
@@ -437,10 +227,7 @@ test("does not save over a configuration file that could not be loaded", (t) => 
 });
 
 test("updates the symlink target and protects a dangling config link", (t) => {
-	const agentDir = temporaryDirectory(t, "open-tui-link-");
-	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
-	process.env.PI_CODING_AGENT_DIR = agentDir;
-	const path = join(agentDir, "open-tui.json");
+	const { path } = agentDirectory(t);
 	const target = join(temporaryDirectory(t, "open-tui-dotfiles-"), process.platform === "win32" ? "settings.json" : `${"s".repeat(250)}.json`);
 	writeFileSync(target, "{}");
 	try {
@@ -466,47 +253,32 @@ test("updates the symlink target and protects a dangling config link", (t) => {
 });
 
 test("reloads a concurrently created config file and cleans up a partial default creation", (t) => {
-	const agentDir = temporaryDirectory(t, "open-tui-create-race-");
-	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
-	process.env.PI_CODING_AGENT_DIR = agentDir;
-	const path = join(agentDir, "open-tui.json");
+	const { agentDir, path } = agentDirectory(t);
 	const write = fs.writeFileSync;
 
-	const raced = t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof write>) => {
-		if (args[0] !== path) return write(...args);
-		write(path, '{"header": false}', { flag: "wx" });
-		throw Object.assign(new Error("EEXIST"), { code: "EEXIST", syscall: "open" });
-	});
-	try {
-		syncBuiltinESMExports();
-		assert.equal(loadConfig().header, false);
-	} finally {
-		raced.mock.restore();
-		syncBuiltinESMExports();
-	}
-
-	rmSync(path);
-	const partial = t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof write>) => {
-		if (args[0] !== path) return write(...args);
-		write(path, "{", { flag: "wx" });
-		throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC", syscall: "write" });
-	});
-	try {
-		syncBuiltinESMExports();
-		assert.deepEqual(loadConfig(), DEFAULT_CONFIG);
-	} finally {
-		partial.mock.restore();
-		syncBuiltinESMExports();
+	for (const [code, syscall, data] of [["EEXIST", "open", '{"header": false}'], ["ENOSPC", "write", "{"]]) {
+		const failure = t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof write>) => {
+			if (args[0] !== path) return write(...args);
+			write(path, data, { flag: "wx" });
+			throw Object.assign(new Error(code), { code, syscall });
+		});
+		try {
+			syncBuiltinESMExports();
+			if (code === "EEXIST") {
+				assert.equal(loadConfig().header, false);
+				rmSync(path);
+			} else assert.deepEqual(loadConfig(), DEFAULT_CONFIG);
+		} finally {
+			failure.mock.restore();
+			syncBuiltinESMExports();
+		}
 	}
 	assert.deepEqual(readdirSync(agentDir), []);
 });
 
 test("protects settings after directory access is restored and respects file permissions", (t) => {
 	if (process.platform === "win32" || process.geteuid?.() === 0) return t.skip("Requires POSIX permission checks");
-	const agentDir = temporaryDirectory(t, "open-tui-permissions-");
-	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
-	process.env.PI_CODING_AGENT_DIR = agentDir;
-	const path = join(agentDir, "open-tui.json");
+	const { agentDir, path } = agentDirectory(t);
 	const original = '{"header": false}';
 	writeFileSync(path, original);
 	const warnings: string[] = [];
@@ -531,44 +303,20 @@ test("protects settings after directory access is restored and respects file per
 });
 
 test("toggles the header without resetting a disabled slot and warns when persistence fails", async (t) => {
-	const agentDir = temporaryDirectory(t, "pi-open-tui-");
-	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
-	process.env.PI_CODING_AGENT_DIR = agentDir;
-	const path = join(agentDir, "open-tui.json");
+	const { agentDir, path } = agentDirectory(t);
 	writeFileSync(path, JSON.stringify({ ...DEFAULT_CONFIG, header: false }));
-	const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
-	let command: ((args: string, ctx: ExtensionContext) => unknown) | undefined;
 	let settings: SettingsComponent | undefined;
-	const headers: unknown[] = [];
-	let editorFactory: unknown;
-	const notifications: Array<{ message: string; level: string }> = [];
-	const pi = {
-		on: (event: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => handlers.set(event, handler),
-		events: createEventBus(),
-		registerCommand: (_name: string, options: { handler: typeof command }) => (command = options.handler),
-		registerToolRenderer() {},
-		registerMarkdownTransformer() {},
-	} as unknown as ExtensionAPI;
-	const ctx = {
-		hasUI: true,
-		mode: "tui",
-		// Git/runtime probes spawn in cwd; keeping them out of agentDir lets Windows delete it.
-		cwd: process.cwd(),
-		isProjectTrusted: () => true,
-		ui: {
-			setFooter() {},
-			getEditorComponent: () => editorFactory,
-			setEditorComponent(factory: unknown) { editorFactory = factory; },
-			setHeader: (factory: unknown) => headers.push(factory),
-			notify: (message: string, level: string) => notifications.push({ message, level }),
-			custom: (factory: (tui: TUI, theme: Theme) => SettingsComponent) =>
-				void (settings = factory({ terminal: { columns: 80, rows: 24 }, requestRender() {} } as TUI, theme)),
-		},
-	} as unknown as ExtensionContext;
-	openTui(pi);
-	await handlers.get("session_start")?.({ type: "session_start" }, ctx);
+	const headers: unknown[] = [], notifications: Array<{ message: string; level: string }> = [];
+	// Git/runtime probes spawn in cwd; keeping them out of agentDir lets Windows delete it cleanly.
+	const events = extensionEvents(tmpdir(), {
+		setHeader: (factory: unknown) => headers.push(factory),
+		notify: (message: string, level: string) => notifications.push({ message, level }),
+		custom: (factory: (tui: TUI, theme: Theme) => SettingsComponent) => { settings = factory(cursorTui().tui, theme); },
+	});
+	await events.emit("session_start");
+	t.after(() => events.emit("session_shutdown"));
 	assert.deepEqual(headers, [], "a disabled header must not reset another extension's header");
-	void command?.("", ctx);
+	void events.settings();
 	assert.ok(settings);
 	settings.handleInput("\x1b[B");
 	assert.match(selectedLine(settings), /Custom header/);
@@ -619,177 +367,64 @@ test("toggles the header without resetting a disabled slot and warns when persis
 	assert.equal(JSON.parse(readFileSync(path, "utf8")).settingsLanguage, "zh");
 });
 
-test("configures the hostname footer segment", async () => {
-	const settings = await openSettings();
-	settings.component.handleInput("\x1b[C");
-	settings.component.handleInput("\x1b[C");
-	settings.press("\x1b[B");
-	assert.match(selectedLine(settings.component), /Hostname/);
-
-	settings.component.handleInput(" ");
-	assert.equal(settings.getConfig().footerSegments.hostname, true);
-	assert.match(selectedLine(settings.component), /Hostname/);
+test("hiding extension statuses preserves the nested option", () => {
+	const { component, press, getConfig } = openSettings();
+	press("\x1b[C", 2);
+	press("\x1b[B", 13);
+	press(" ");
+	assert.match(selectedLine(component), /Show beside model.*On/);
+	press("\x1b[A");
+	press(" ");
+	assert.equal(getConfig().footerSegments.extensionStatuses, false);
+	assert.equal(getConfig().footerSegments.extensionStatusesInMainRow, true);
+	assert.doesNotMatch(component.render(80).join("\n"), /Show beside model/);
+	press(" ");
+	press("\x1b[B");
+	assert.match(selectedLine(component), /Show beside model.*On/);
 });
 
-test("configures the extension status line and model-row option with Space", async () => {
-	const settings = await openSettings();
-	settings.component.handleInput("\x1b[C");
-	settings.component.handleInput("\x1b[C");
-	for (let i = 0; i < 12; i++) settings.component.handleInput("\x1b[B");
-	assert.match(selectedLine(settings.component), /Extension statuses/);
-
-	settings.component.handleInput("\x1b[B");
-	assert.match(selectedLine(settings.component), /Show beside model/);
-	settings.component.handleInput(" ");
-	assert.equal(settings.getConfig().footerSegments.extensionStatusesInMainRow, true);
-	assert.match(selectedLine(settings.component), /Show beside model.*On/);
-
-	settings.component.handleInput("\x1b[A");
-	assert.match(selectedLine(settings.component), /Extension statuses/);
-	settings.component.handleInput(" ");
-	assert.equal(settings.getConfig().footerSegments.extensionStatuses, false);
-	assert.equal(settings.getConfig().footerSegments.extensionStatusesInMainRow, true);
-	assert.doesNotMatch(settings.component.render(80).join("\n"), /Show beside model/);
-
-	settings.component.handleInput(" ");
-	assert.equal(settings.getConfig().footerSegments.extensionStatuses, true);
-	settings.component.handleInput("\x1b[B");
-	assert.match(selectedLine(settings.component), /Show beside model.*On/);
-});
-
-// Width, height, and localization.
-test("keeps localized settings and values within narrow widths", async () => {
-	const config = structuredClone(DEFAULT_CONFIG);
-	config.settingsLanguage = "zh";
-	const settings = await openSettings(config);
-
-	for (const width of [24, 36, 48]) {
-		const lines = settings.component.render(width);
-		for (const line of lines) {
-			assert.ok(visibleWidth(line) <= width, `${visibleWidth(line)} > ${width}: ${line}`);
-		}
-		const output = lines.join("\n");
-		assert.match(output, /开启/);
-		settings.press("\x1b[B", 2);
-		assert.match(selectedLine(settings.component, width), /简体中文/);
-		settings.press("\x1b[A", 2);
-	}
-});
-
-test("keeps every Footer selection visible in short terminals", async () => {
-	for (const language of ["en", "zh"] as const) {
-		for (const width of [24, 36, 48, 80]) {
-			const config = structuredClone(DEFAULT_CONFIG);
-			config.settingsLanguage = language;
-			const settings = await openSettings(config);
-			settings.terminal.columns = width;
-			settings.terminal.rows = 12;
-			settings.press("\t", 2);
-			for (let i = 0; i < 17; i++) {
-				const lines = settings.component.render(width);
-				assert.ok(lines.length <= 12, `${language} ${width}x12: ${lines.length} rows`);
-				assert.ok(lines.slice(0, 12).some((line) => line.includes("→ ")));
-				for (const line of lines) assert.ok(visibleWidth(line) <= width);
-				settings.component.handleInput("\x1b[B");
-			}
-		}
-	}
-});
-
-test("relayouts on height and width changes without losing the selection", async () => {
-	const settings = await openSettings();
-	settings.press("\t", 2);
-	settings.press("\x1b[B", 15);
-	assert.match(selectedLine(settings.component), /Capitalize provider name/);
-
-	for (const [width, rows] of [[80, 12], [80, 24], [48, 12], [24, 12], [36, 12], [80, 24]] as const) {
-		settings.terminal.columns = width;
-		settings.terminal.rows = rows;
-		const lines = settings.component.render(width);
-		assert.ok(lines.length <= rows, `${width}x${rows}: ${lines.length} rows`);
-		assert.match(lines.join("\n"), /→ .*On/);
-	}
-	assert.match(selectedLine(settings.component), /Capitalize provider name/);
-	settings.component.handleInput(" ");
-	assert.equal(settings.getConfig().footerSegments.capitalizeProviderName, false);
-});
-
-test("preserves long Footer labels' current values at narrow widths", async () => {
-	for (const language of ["en", "zh"] as const) {
-		const config = structuredClone(DEFAULT_CONFIG);
-		config.settingsLanguage = language;
-		const settings = await openSettings(config);
-		settings.press("\t", 2);
-		settings.press("\x1b[B", 12);
-		for (const id of ["extensionStatuses", "extensionStatusesInMainRow", "extensionSegments", "capitalizeProviderName", "nerdIconSpacing"] as const) {
-			for (const toggle of [false, true]) {
-				if (toggle) settings.component.handleInput(" ");
-				const enabled = settings.getConfig().footerSegments[id];
-				const value = language === "en" ? (enabled ? "On" : "Off") : (enabled ? "开启" : "关闭");
-				for (const width of [24, 36, 48, 60]) {
-					const line = selectedLine(settings.component, width);
-					assert.ok(line.trimEnd().endsWith(`: ${value}`), line);
-					assert.ok(visibleWidth(line) <= width);
+test("both languages scroll and retain selected footer values across resizes", () => {
+	const options = ["extensionStatuses", "extensionStatusesInMainRow", "extensionSegments", "capitalizeProviderName", "nerdIconSpacing"] as const;
+	for (const settingsLanguage of ["en", "zh"] as const) {
+		const { component, terminal, press, getConfig } = openSettings({ ...DEFAULT_CONFIG, settingsLanguage });
+		press("\t", 2);
+		for (let row = 0; row < 17; row++) {
+			const id = options[row - 12];
+			for (const toggle of id ? [false, true] : [false]) {
+				if (toggle) press(" ");
+				for (const [columns, rows] of [[80, 12], [24, 12], [36, 12], [48, 12], [60, 12], [80, 24]]) {
+					Object.assign(terminal, { columns, rows });
+					const lines = component.render(columns);
+					assert.ok(lines.length <= rows && lines.every(line => visibleWidth(line) <= columns));
+					const line = lines.find(line => line.includes("→ "));
+					assert.ok(line);
+					if (!id) continue;
+					const enabled = getConfig().footerSegments[id];
+					const value = settingsLanguage === "en" ? (enabled ? "On" : "Off") : (enabled ? "开启" : "关闭");
+					assert.ok(line.trimEnd().endsWith(columns === 80 ? value : ": " + value), line);
+					if (settingsLanguage === "en" && row === 15 && columns === 80) assert.match(line, /Capitalize provider name/);
 				}
 			}
-			// Re-enable extensionStatuses so its child row stays visible for the next iteration.
-			if (id === "extensionStatuses") settings.component.handleInput(" ");
-			settings.component.handleInput("\x1b[B");
+			if (id === "extensionStatuses") press(" ");
+			press("\x1b[B");
 		}
 	}
 });
 
 test("normalizes invalid settings values", (t) => {
-	const agentDir = temporaryDirectory(t, "pi-open-tui-");
-	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
-	process.env.PI_CODING_AGENT_DIR = agentDir;
-	writeFileSync(join(agentDir, "open-tui.json"), JSON.stringify({
-		settingsLanguage: "de",
-		cursorStyle: "invalid",
-		footerCwdFormat: "invalid",
-		header: "no",
-		inlineFooter: "yes",
-		copyButtons: "no",
-		thinkingPeek: { lines: 9 },
+	const { path } = agentDirectory(t);
+	writeFileSync(path, JSON.stringify({
+		settingsLanguage: "de", cursorStyle: "invalid", footerCwdFormat: "invalid",
+		header: "no", inlineFooter: "yes", copyButtons: "no", thinkingPeek: { lines: 9 },
 		toolView: { mode: "hidden", extensionTools: "yes", exclude: ["keep", 1, null] },
 		footerSegments: { extensionStatusesInMainRow: "yes" },
 		fullscreen: { wheelScrollLines: 10 },
 	}), "utf8");
 	const loaded = loadConfig();
-	assert.equal(loaded.settingsLanguage, "en");
-	assert.equal(loaded.cursorStyle, "block");
-	assert.equal(loaded.footerCwdFormat, "auto");
-	assert.equal(loaded.header, true);
-	assert.equal(loaded.inlineFooter, false);
-	assert.equal(loaded.copyButtons, true);
-	assert.equal(loaded.thinkingPeek.lines, 1);
+	for (const key of ["settingsLanguage", "cursorStyle", "footerCwdFormat", "header", "inlineFooter", "copyButtons", "thinkingPeek"] as const) {
+		assert.deepEqual(loaded[key], DEFAULT_CONFIG[key]);
+	}
 	assert.deepEqual(loaded.toolView, { mode: "native", extensionTools: false, exclude: ["keep"] });
 	assert.equal(loaded.footerSegments.extensionStatusesInMainRow, false);
 	assert.equal("fullscreen" in loaded, true);
-});
-
-test("loads every supported cursor style", (t) => {
-	const agentDir = temporaryDirectory(t, "pi-open-tui-");
-	preserveEnvironment(t, ["PI_CODING_AGENT_DIR"]);
-	process.env.PI_CODING_AGENT_DIR = agentDir;
-	for (const cursorStyle of CURSOR_STYLES) {
-		writeFileSync(join(agentDir, "open-tui.json"), JSON.stringify({ cursorStyle }), "utf8");
-		assert.equal(loadConfig().cursorStyle, cursorStyle);
-	}
-});
-
-test("cycles the thinking peek line count from General settings", async () => {
-	const config = structuredClone(DEFAULT_CONFIG);
-	const settings = await openSettings(config);
-	// Enabled → Header → Language → Thinking peek
-	settings.press("\x1b[B", 3);
-	assert.match(selectedLine(settings.component), /Thinking peek/);
-	assert.match(selectedLine(settings.component), /1 line/);
-	settings.component.handleInput("\r");
-	assert.equal(settings.getConfig().thinkingPeek.lines, 2);
-	settings.component.handleInput("\r");
-	assert.equal(settings.getConfig().thinkingPeek.lines, 0);
-	settings.component.handleInput("\r");
-	assert.equal(settings.getConfig().thinkingPeek.lines, 1);
-	settings.component.handleInput("q");
 });

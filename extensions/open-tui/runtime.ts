@@ -146,7 +146,28 @@ function canProbePathPython(cwd: string): boolean {
 	}
 }
 
-function fingerprint(cwd: string, def: RuntimeDef): string {
+interface DirSnapshot {
+	entries: string[] | null;
+	names: Set<string> | null;
+	loaded: boolean;
+}
+
+function loadDirSnapshot(cwd: string, snap: DirSnapshot): void {
+	if (snap.loaded) return;
+	snap.loaded = true;
+	try {
+		const entries = readdirSync(cwd);
+		snap.entries = entries;
+		// Always pre-filter case-insensitively (e.g. WSL/FAT/casefold mounts on Linux);
+		// existsSync below confirms the actual filesystem's case rules and dangling links.
+		snap.names = new Set(entries.map((e) => e.toLowerCase()));
+	} catch {
+		snap.entries = null;
+		snap.names = null;
+	}
+}
+
+function fingerprint(cwd: string, def: RuntimeDef, snap: DirSnapshot): string {
 	const parts: string[] = [];
 	for (const f of def.files) {
 		try {
@@ -155,10 +176,10 @@ function fingerprint(cwd: string, def: RuntimeDef): string {
 		} catch { /* ignore */ }
 	}
 	if (def.extensions || def.folders) {
-		try {
-			const entries = readdirSync(cwd);
-			parts.push(...entries.slice().sort());
-		} catch { /* ignore */ }
+		loadDirSnapshot(cwd, snap);
+		if (snap.entries) {
+			for (const entry of snap.entries.slice().sort()) parts.push(entry);
+		}
 	}
 	if (def.env && process.env[def.env]) {
 		parts.push(`${def.env}=${process.env[def.env]}`);
@@ -166,15 +187,17 @@ function fingerprint(cwd: string, def: RuntimeDef): string {
 	return parts.join("\0");
 }
 
-function matchesDef(cwd: string, def: RuntimeDef): boolean {
+function matchesDef(cwd: string, def: RuntimeDef, snap: DirSnapshot): boolean {
 	if (def.env && process.env[def.env]) return true;
-	if (def.files.some((f) => existsSync(join(cwd, f)))) return true;
-	if (def.folders?.some((f) => existsSync(join(cwd, f)))) return true;
-	if (def.extensions) {
-		try {
-			const entries = readdirSync(cwd);
-			if (entries.some((e) => def.extensions!.some((ext) => e.endsWith(ext)))) return true;
-		} catch { /* ignore */ }
+	loadDirSnapshot(cwd, snap);
+	const hasCandidate = (name: string): boolean => {
+		if (snap.names && !snap.names.has(name.toLowerCase())) return false;
+		return existsSync(join(cwd, name));
+	};
+	if (def.files.some(hasCandidate)) return true;
+	if (def.folders?.some(hasCandidate)) return true;
+	if (def.extensions && snap.entries) {
+		if (snap.entries.some((e) => def.extensions!.some((ext) => e.endsWith(ext)))) return true;
 	}
 	return false;
 }
@@ -199,8 +222,9 @@ async function fetchVersion(command: RuntimeDef["versionCommand"], cwd: string):
 }
 
 export async function readRuntimeInfo(cwd: string, projectTrusted = false): Promise<RuntimeInfo | null> {
+	const snap: DirSnapshot = { entries: null, names: null, loaded: false };
 	for (const def of RUNTIMES) {
-		if (!matchesDef(cwd, def)) continue;
+		if (!matchesDef(cwd, def, snap)) continue;
 		const isPython = def.name === "python";
 		if (isPython) {
 			if (!projectTrusted) return { name: def.name, version: undefined };
@@ -208,7 +232,7 @@ export async function readRuntimeInfo(cwd: string, projectTrusted = false): Prom
 			if (version !== undefined || !canProbePathPython(cwd)) return { name: def.name, version };
 		}
 		const versionCwd = isPython ? tmpdir() : cwd;
-		const projectFingerprint = fingerprint(cwd, def);
+		const projectFingerprint = fingerprint(cwd, def, snap);
 		const fp = isPython ? [projectFingerprint, process.env.PATH ?? "", versionCwd].join("\0") : projectFingerprint;
 		const cacheKey = `${cwd}\0${def.name}`;
 		const cached = cache.get(cacheKey);

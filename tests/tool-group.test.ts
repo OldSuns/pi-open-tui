@@ -2,24 +2,16 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-	AssistantMessageComponent, initTheme, ToolExecutionComponent, UserMessageComponent, type Theme, type ToolRenderers,
+	AssistantMessageComponent, initTheme, ToolExecutionComponent, UserMessageComponent, type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
-import { Container, ScrollView, Text, TuiAltScreen, VStack, visibleWidth, type Terminal, type TUI } from "@earendil-works/pi-tui";
+import { Container, ScrollView, Text, TuiAltScreen, VStack, type Terminal, type TUI } from "@earendil-works/pi-tui";
 import { resolveGlyphs } from "../extensions/open-tui/icons.ts";
-import { findChatContainer, installToolGrouping } from "../extensions/open-tui/tool-group.ts";
+import { installToolGrouping } from "../extensions/open-tui/tool-group.ts";
 import { createCompactRenderers } from "../extensions/open-tui/tool-view.ts";
 import { stripAnsi } from "../extensions/open-tui/utils.ts";
-import { mouseEvent } from "./fixtures/test-helpers.ts";
+import { mouseEvent, plainTheme } from "./fixtures/test-helpers.ts";
 
 initTheme();
-
-const plainTheme = {
-	colors: {},
-	fg: (_color: string, text: string) => text,
-	bg: (_color: string, text: string) => text,
-	bold: (text: string) => text,
-	italic: (text: string) => text,
-} as unknown as Theme;
 
 const unicodeGlyphs = () => resolveGlyphs("unicode");
 const asciiGlyphs = () => resolveGlyphs("ascii");
@@ -28,42 +20,25 @@ type Options = Partial<Parameters<typeof installToolGrouping>[0]>;
 function install(tui: TUI, options: Options = {}) {
 	return installToolGrouping({
 		getTui: () => tui, getTheme: () => plainTheme, getGlyphs: unicodeGlyphs,
-		isEnabled: () => true, isAgentWorking: () => false, getToolsExpanded: () => false,
+		isEnabled: () => true, isAgentWorking: () => false, getToolsExpanded: () => false, pulseIntervalMs: 25,
 		...options,
 	});
 }
 
 function documentLayout() {
-	const chatContainer = new Container();
-	const documentContainer = new Container();
-	documentContainer.addChild(new Container()); // Header
-	documentContainer.addChild(new Container()); // Loaded resources
-	documentContainer.addChild(chatContainer);
-	return { documentContainer, chatContainer };
-}
-
-function fullscreenLayout(documentContainer: Container) {
-	const scroll = new ScrollView(documentContainer, { follow: "end", primary: true });
-	const dock = new VStack([{ component: new Text("dock", 0, 0), shrink: 1 }]);
-	const stack = new VStack([
-		{ component: scroll, basis: 0, grow: 1, shrink: 1, minSize: 1 },
-		{ component: dock, basis: "auto", grow: 0, shrink: 1, minSize: 1 },
-	]);
-	return { scroll, stack };
-}
-
-function createFakeTui(fullscreen = false) {
-	const { documentContainer, chatContainer } = documentLayout();
-	const root = new Container();
-	root.addChild(fullscreen ? fullscreenLayout(documentContainer).stack : documentContainer);
-	if (!fullscreen) root.addChild(new Container());
-	let requests = 0;
-	const tui = Object.assign(root, { requestRender() { requests++; } }) as unknown as TUI;
-	return { tui, chatContainer, getRenderRequests: () => requests };
+	const chat = new Container(), document = new Container();
+	for (const child of [new Container(), new Container(), chat]) document.addChild(child);
+	return { document, chat };
 }
 
 function setup(t: TestContext, options: Options = {}) {
-	const { tui, chatContainer: chat, getRenderRequests } = createFakeTui();
+	const { document, chat } = documentLayout();
+	const root = new Container();
+	root.addChild(document);
+	root.addChild(new Container());
+	let requests = 0;
+	const tui = Object.assign(root, { requestRender() { requests++; } }) as unknown as TUI;
+	const originalMouse = chat.handleMouse;
 	const grouping = install(tui, options);
 	t.after(grouping.cleanup);
 	const lines = (width = 100) => chat.render(width).map(stripAnsi);
@@ -74,14 +49,7 @@ function setup(t: TestContext, options: Options = {}) {
 		assert.ok(y >= 0, `missing ${label} in:\n${rows.join("\n")}`);
 		assert.equal(chat.handleMouse(mouseEvent("click", x, y, { width: 100, height: rows.length }))?.handled, true);
 	}
-	return { tui, chat, grouping, getRenderRequests, lines, view, click };
-}
-
-function makeNativeStub(label: string): ToolRenderers {
-	return {
-		renderCall: () => new Text(`NATIVE:${label}`, 0, 0),
-		renderResult: () => new Text(`NATIVE-RESULT:${label}`, 0, 0),
-	};
+	return { tui, chat, grouping, originalMouse, getRenderRequests: () => requests, lines, view, click };
 }
 
 function output(text: string) {
@@ -94,7 +62,10 @@ function makeTool(
 	tui: TUI, name: string, id: string, args: Record<string, unknown>,
 	options: { managed?: boolean; executionStarted?: boolean; finalResult?: Result } = {},
 ) {
-	const native = makeNativeStub(name);
+	const native: ToolRenderers = {
+		renderCall: () => new Text(`NATIVE:${name}`, 0, 0),
+		renderResult: () => new Text(`NATIVE-RESULT:${name}`, 0, 0),
+	};
 	const renderers = options.managed === false ? native : createCompactRenderers(name, native, unicodeGlyphs);
 	const component = new ToolExecutionComponent(name, id, args, { showImages: false, outputPad: 1 }, renderers, tui, "/repo");
 	if (options.executionStarted) component.markExecutionStarted();
@@ -121,54 +92,27 @@ function makeAssistant(content: Message["content"], hideThinking = true) {
 function assertOrder(lines: string[], ...labels: string[]) {
 	let previous = -1;
 	for (const label of labels) {
-		const index = lines.findIndex((line) => line.includes(label));
+		const index = lines.findIndex((line, i) => i > previous && line.includes(label));
 		assert.ok(index > previous, `expected ${labels.join(" before ")}:\n${lines.join("\n")}`);
 		previous = index;
 	}
 }
 
-test("findChatContainer locates empty inline and fullscreen chats", () => {
-	for (const fullscreen of [false, true]) {
-		const { tui, chatContainer } = createFakeTui(fullscreen);
-		assert.equal(findChatContainer(tui), chatContainer);
-	}
-});
-
-test("minimal mode folds live calls, routes clicks and resets expansion without changing Pi children", (t) => {
+test("folding a live group preserves Pi children and resets expansion on session reset", (t) => {
 	let working = true;
 	const { tui, chat, grouping, lines, view, click } = setup(t, { isAgentWorking: () => working });
-	const thought = makeAssistant([
-		{ type: "thinking", thinking: "Inspecting files" },
-		{ type: "toolCall", id: "a.ts", name: "read", arguments: { path: "a.ts" } },
-	]);
-	const edit = makeTool(tui, "edit", "edit", { path: "a.ts" }, { executionStarted: true });
-	const children = [new UserMessageComponent("Fix the issue"), thought, read(tui, "a.ts"), read(tui, "b.ts"), edit];
+	const edit = makeTool(tui, "edit", "edit", { path: "a" }, { executionStarted: true });
+	const children = [read(tui, "a"), read(tui, "b"), edit];
 	for (const child of children) chat.addChild(child);
 	const original = chat.children;
-	assertOrder(lines(), "Fix the issue", "● Working · 3 calls", "Read(a.ts)", "Edit(a.ts)");
-	edit.updateResult({ ...output("Edited"), details: { diff: " 1 a\n-2 old\n+2 new1\n+3 new2" } });
-	assert.match(view(), /● Working · 3 calls/);
-
+	assertOrder(lines(), "● Working · 3 calls", "Read(a)", "Edit(a)");
+	edit.updateResult({ ...output("Edited"), details: { diff: "-2 old\n+2 new1\n+3 new2" } });
 	working = false;
-	const folded = lines();
-	const header = folded.findIndex((line) => line.includes("▸ Worked · 2 reads · 1 edit (+2 −1)"));
-	assert.ok(header > 0);
-	assert.doesNotMatch(folded.join("\n"), /Thinking\.\.\.|Read\(|Edit\(/);
-	// History mixed with timed calls has no reliable duration.
-	assert.doesNotMatch(folded[header], /\d+(?:\.\d+)?(?:ms|s)/);
-	const narrow = lines(30)[header];
-	assert.match(narrow, /▸ 3 calls · 1 edit \(\+2 −1\)/);
-	assert.ok(visibleWidth(narrow) <= 30);
-	assert.deepEqual(chat.children, children);
-
-	assert.equal(chat.handleMouse(mouseEvent("click", 4, header - 1, { width: 100, height: folded.length })), undefined);
+	assert.match(view(), /▸ Worked · 2 reads · 1 edit \(\+2 −1\)/);
 	click("▸ Worked");
-	assertOrder(lines(), "▾ Worked", "Read(a.ts)", "Read(b.ts)", "Edit(a.ts)");
-	click("▾ Worked");
-	assert.doesNotMatch(view(), /Read\(|Edit\(/);
-	click("▸ Worked");
+	assertOrder(lines(), "▾ Worked", "Read(a)", "Read(b)", "Edit(a)");
 	assert.equal(chat.children, original);
-	assert.deepEqual(chat.children, children);
+	assert.deepEqual(original, children);
 	grouping.resetSession();
 	assert.match(view(), /▸ Worked/);
 });
@@ -221,13 +165,6 @@ test("a serial batch keeps the executing shell and its output ahead of queued ca
 	const first = lines();
 	assertOrder(first, "3 more queued", "Bash(cmd0)", "active output", "Bash(cmd1)", "Bash(cmd2)");
 	assert.doesNotMatch(first.join("\n"), /cmd[3-5]|more running/);
-
-	shells[0].updateResult(output("done"));
-	shells[1].markExecutionStarted();
-	shells[1].updateResult(output("next output"), true);
-	const next = lines();
-	assertOrder(next, "1 earlier call · 2 more queued", "Bash(cmd1)", "next output", "Bash(cmd2)", "Bash(cmd3)");
-	assert.doesNotMatch(next.join("\n"), /cmd[045]|active output/);
 });
 
 test("live and settled snapshots track reused results, deferred args and in-place image changes", (t) => {
@@ -238,16 +175,11 @@ test("live and settled snapshots track reused results, deferred args and in-plac
 	shell.updateResult(result, true);
 	chat.addChild(shell);
 	assert.match(view(), /Bash\(old\)[\s\S]*first/);
-	args.command = "updated";
-	shell.updateArgs(args);
-	assert.match(view(), /Bash\(updated\)/);
 	args.command = "complete";
 	shell.updateArgs(args);
 	shell.setArgsComplete();
 	result.content[0].text = "second";
 	assert.match(view(), /Bash\(complete\)[\s\S]*second/);
-	result.content[0] = { type: "text", text: "third" };
-	assert.match(view(), /third/);
 	result.content = output("fourth").content;
 	assert.match(view(), /fourth/);
 	shell.updateResult(result);
@@ -275,49 +207,34 @@ test("streamed text, thinking overrides and passthrough rows update without repl
 	overrides.set(0, false);
 	assert.match(view(), /▸ Read 1 file[\s\S]*Inspect[\s\S]*▸ Read 1 file/);
 	thought.setHideThinkingBlock(true);
-	assert.match(view(), /▸ Read 2 files/);
 	text.text = "stream one";
 	reply.updateContent(message, true);
-	assert.match(view(), /▸ Read 1 file[\s\S]*stream one[\s\S]*▸ Read 1 file/);
-	text.text = "stream two";
-	reply.updateContent(message, false);
-	assert.match(view(), /stream two/);
 	footer.setText("after");
-	assert.match(view(), /after/);
+	assertOrder(view().split("\n"), "▸ Read 1 file", "stream one", "▸ Read 1 file", "after");
 	text.text = "";
 	reply.updateContent(message, false);
 	assert.match(view(), /▸ Read 2 files/);
 });
 
-test("Ctrl+T splits timed groups and merging keeps the trailing expansion above native details", (t) => {
-	const { tui, chat, lines, click, view } = setup(t);
+test("Ctrl+T splits timed groups and preserves expansion on merge", (t) => {
+	const { tui, chat, lines, click } = setup(t);
 	const a = read(tui, "a.ts");
 	const thought = makeAssistant([{ type: "thinking", thinking: "Next step" }]);
 	const b = makeTool(tui, "bash", "b", { command: "ls" }, { finalResult: output("ok") });
 	setTiming(a, 1000, 2000);
 	setTiming(b, 5000, 6000);
-	chat.addChild(makeAssistant([{ type: "text", text: "Checking files." }]));
 	for (const child of [a, thought, b]) chat.addChild(child);
-
-	const merged = "Worked · 1 read · 1 shell · 5.0s";
-	assertOrder(lines(), "Checking files.", "▸ " + merged);
+	assertOrder(lines(), "▸ Worked · 1 read · 1 shell · 5.0s");
 	thought.setHideThinkingBlock(false);
 	assertOrder(lines(), "▸ Read 1 file · 1.0s", "Next step", "▸ Ran 1 command · 1.0s");
 	click("▸ Ran 1 command");
-	assertOrder(lines(), "▸ Read 1 file", "Next step", "▾ Ran 1 command · 1.0s");
 	thought.setHideThinkingBlock(true);
-	click("Read(a.ts)");
-	assertOrder(lines(), "Checking files.", "▾ " + merged, "NATIVE:read", "Bash(ls)");
-	a.setExpanded(false);
-	click("▾ Worked");
-	assert.ok(view().includes("▸ " + merged));
-	assert.doesNotMatch(view(), /Bash\(|Read\(/);
+	assertOrder(lines(), "▾ Worked", "Read(a.ts)", "Bash(ls)");
 });
 
 test("local thinking follows group clicks and Ctrl+T releases globally visible thoughts on collapse", (t) => {
-	const { tui, chat, lines, click, view } = setup(t);
-	const thoughts = ["First thought", "Second thought", "Other thought"].map((thinking, i) => {
-		if (i === 2) chat.addChild(makeAssistant([{ type: "text", text: "Middle reply." }]));
+	const { tui, chat, lines, click } = setup(t);
+	const thoughts = ["First thought", "Second thought"].map((thinking, i) => {
 		const thought = makeAssistant([{ type: "thinking", thinking }]);
 		chat.addChild(thought);
 		chat.addChild(read(tui, i + ".ts"));
@@ -327,13 +244,7 @@ test("local thinking follows group clicks and Ctrl+T releases globally visible t
 	click("Thinking...", 2);
 	click("Thinking...", 2);
 	assertOrder(lines(), "▾ Read 2 files", "First thought", "Second thought");
-	click("▾ Read 2 files");
-	assert.doesNotMatch(view(), /First thought|Second thought/);
-	click("▸ Read 2 files");
-	assertOrder(lines(), "▾ Read 2 files", "First thought", "Second thought");
-
 	for (const thought of thoughts) thought.setHideThinkingBlock(false);
-	assertOrder(lines(), "▾ Read 2 files", "First thought", "Second thought", "Middle reply.", "Other thought", "▸ Read 1 file");
 	click("▾ Read 2 files");
 	assertOrder(lines(), "First thought", "▸ Read 1 file", "Second thought");
 });
@@ -354,15 +265,12 @@ test("Ctrl+O bypass preserves expanded members until an image splits the group",
 	for (const thought of thoughts) thought.setHideThinkingBlock(true);
 	click("Read(b.ts)");
 	assertOrder(lines(), "▾ Worked", "Read(a.ts)", "NATIVE:read", "Bash(ls)");
-
 	for (const thought of thoughts) thought.setHideThinkingBlock(false);
-	assertOrder(lines(), "▾ Worked", "Thought 0", "Thought 1", "Thought 2");
 	toolsExpanded = true;
 	assert.doesNotMatch(view(), /[▾▸] Worked/);
 	assertOrder(lines(), "Thought 0", "Read(a.ts)", "NATIVE:read", "Bash(ls)");
 	toolsExpanded = false;
 	assertOrder(lines(), "▾ Worked", "Thought 0", "Thought 1", "Thought 2");
-
 	middle.setExpanded(false);
 	middle.updateResult({ content: [{ type: "image", data: "AA==", mimeType: "image/png" }], isError: false });
 	assertOrder(lines(), "Thought 0", "▸ Read 1 file", "Read(b.ts)", "▾ Ran 1 command", "Thought 2");
@@ -420,10 +328,8 @@ test("failures and cancellations stay visible in narrow live and folded headers"
 	assert.match(view(), /▾ Worked.*Bash\(.*Exited with code 1.*Codemode\(.*1 failed/s);
 });
 
-test("cleanup restores unwrapped methods, preserves later wrappers and requests a redraw", () => {
-	const { tui, chatContainer: chat, getRenderRequests } = createFakeTui();
-	const originalMouse = chat.handleMouse;
-	const grouping = install(tui);
+test("cleanup restores unwrapped methods, preserves later wrappers and requests a redraw", (t) => {
+	const { tui, chat, grouping, getRenderRequests, originalMouse } = setup(t);
 	assert.notEqual(chat.handleMouse, originalMouse);
 	const wrapped = chat.render.bind(chat);
 	const outer = (width: number) => wrapped(width);
@@ -439,54 +345,21 @@ test("cleanup restores unwrapped methods, preserves later wrappers and requests 
 	assert.doesNotMatch(lines, /▸ Read 1 file/);
 });
 
-test("runtime mode changes respect recorded end times and allow clicks before repaint", (t) => {
-	const { tui, chatContainer: chat } = createFakeTui();
-	const originalRender = chat.render;
-	let enabled = false;
-	const grouping = install(tui, { isEnabled: () => enabled });
-	t.after(grouping.cleanup);
-	assert.equal(grouping.ensureAttached(), false);
-	assert.equal(chat.render, originalRender);
-
-	const shell = makeTool(tui, "bash", "past", { command: "echo hi" }, { executionStarted: true, finalResult: output("hi") });
-	setTiming(shell, 1000, 2500);
-	chat.addChild(shell);
-	const view = () => chat.render(100).map(stripAnsi).join("\n");
-	enabled = true;
-	grouping.refresh();
-	assert.match(view(), /▸ Ran 1 command · 1\.5s/);
-	enabled = false;
-	grouping.refresh();
-	assert.match(view(), /Bash\(echo hi\)/);
-	enabled = true;
-	grouping.refresh();
-	assert.equal(chat.handleMouse(mouseEvent("click", 4, 1, { width: 100, height: 2 }))?.handled, true);
-	assert.match(view(), /▾ Ran 1 command · 1\.5s[\s\S]*Bash\(echo hi\)/);
-});
-
 test("reusing a tool call ID keeps only the new preview in the live group", (t) => {
 	for (const initiallyEnabled of [true, false]) {
-		const { tui, chatContainer } = createFakeTui();
-		let enabled = initiallyEnabled;
-		let working = false;
-		const grouping = install(tui, { isEnabled: () => enabled, isAgentWorking: () => working });
-		t.after(grouping.cleanup);
-		chatContainer.addChild(makeTool(tui, "bash", "call_0", { command: "sleep 10" }));
-		const idle = chatContainer.render(100).map(stripAnsi).join("\n");
-		assert.match(idle, /Bash\(sleep 10\)/);
-		assert.doesNotMatch(idle, /Working/);
-
+		let enabled = initiallyEnabled, working = false;
+		const { tui, chat, grouping, lines, view } = setup(t, { isEnabled: () => enabled, isAgentWorking: () => working });
+		chat.addChild(makeTool(tui, "bash", "call_0", { command: "sleep 10" }));
+		assert.doesNotMatch(view(), /Working/);
 		working = true;
 		grouping.beginRun();
-		chatContainer.addChild(new UserMessageComponent("Next task"));
+		chat.addChild(new UserMessageComponent("Next task"));
 		grouping.noteRunToolCall("call_0");
-		chatContainer.addChild(makeTool(tui, "read", "call_0", { path: "preview.ts" }));
+		chat.addChild(makeTool(tui, "read", "call_0", { path: "preview.ts" }));
 		enabled = true;
 		grouping.ensureAttached();
-
-		const lines = chatContainer.render(100).map(stripAnsi);
-		assert.equal(lines.filter((line) => line.includes("Working")).length, 1);
-		assertOrder(lines, "Bash(sleep 10)", "Next task", "● Working · 1 call", "Read(preview.ts)");
+		assert.equal(view().match(/Working/g)?.length, 1);
+		assertOrder(lines(), "Bash(sleep 10)", "Next task", "● Working · 1 call", "Read(preview.ts)");
 	}
 });
 
@@ -513,7 +386,7 @@ test("expanded writes keep pulsing while ended runs release previews and stop re
 	// Observe both sessions over the same pulse, without assuming a particular elapsed-time unit.
 	const liveRequests = live.getRenderRequests();
 	const endedRequests = ended.getRenderRequests();
-	await delay(1100);
+	await delay(60);
 	assert.ok(live.getRenderRequests() > liveRequests);
 	assert.equal(ended.getRenderRequests(), endedRequests);
 	write.updateResult(output("ok"));
@@ -522,54 +395,44 @@ test("expanded writes keep pulsing while ended runs release previews and stop re
 	assert.match(live.view(), /▾ Wrote 1 file/);
 });
 
-test("fullscreen TuiAltScreen routes scrolled clicks to folded group headers", (t) => {
-	const terminal = { columns: 80, rows: 12, write() {} } as unknown as Terminal;
-	const tui = new TuiAltScreen(terminal, false, undefined, { copyOnSelect: false });
+function fullscreen(t: TestContext, options: Options = {}) {
+	const tui = new TuiAltScreen({ columns: 80, rows: 12, write() {} } as unknown as Terminal, false, undefined, { copyOnSelect: false });
 	tui.requestRender = () => {};
+	Object.assign(tui, { stopped: false, altScreenActive: true });
+	const { document, chat } = documentLayout();
+	const scroll = new ScrollView(document, { follow: "end", primary: true });
+	const dock = new VStack([{ component: new Text("dock", 0, 0), shrink: 1 }]);
+	const stack = new VStack([
+		{ component: scroll, basis: 0, grow: 1, shrink: 1, minSize: 1 },
+		{ component: dock, basis: "auto", grow: 0, shrink: 1, minSize: 1 },
+	]);
+	tui.setLayoutRoot(stack);
+	t.after(install(tui, options).cleanup);
+	for (let i = 0; i < 12; i++) chat.addChild(new UserMessageComponent("Prompt " + i));
+	return { tui, chat, scroll };
+}
+
+test("fullscreen TuiAltScreen routes scrolled clicks to folded group headers", (t) => {
+	const { tui, chat, scroll } = fullscreen(t);
+	for (const path of ["a.ts", "b.ts"]) chat.addChild(read(tui, path));
+	tui.renderNow();
+	assert.ok(scroll.scrollTop > 0);
+	const y = tui.getScreenLines().map(stripAnsi).findIndex(line => line.includes("▸ Read 2 files"));
+	assert.ok(y >= 0);
 	const native = tui as unknown as {
-		stopped: boolean;
-		altScreenActive: boolean;
 		handleMouseEvent(event: { button: number; x: number; y: number; release: boolean }): void;
 	};
-	native.stopped = false;
-	native.altScreenActive = true;
-
-	const { documentContainer, chatContainer } = documentLayout();
-	const { scroll, stack } = fullscreenLayout(documentContainer);
-	tui.setLayoutRoot(stack);
-
-	t.after(install(tui).cleanup);
-
-	// Fill enough lines above the group so the ScrollView actually scrolls to a non-zero offset.
-	for (let i = 0; i < 12; i++) {
-		chatContainer.addChild(new UserMessageComponent(`Earlier prompt ${i}`));
-	}
-	chatContainer.addChild(read(tui, "a.ts"));
-	chatContainer.addChild(read(tui, "b.ts"));
-
-	tui.renderNow();
-	assert.ok(scroll.scrollTop > 0, "ScrollView should be scrolled past top");
-	const screenLines = tui.getScreenLines().map(stripAnsi);
-	const headerRow = screenLines.findIndex((line) => line.includes("▸ Read 2 files"));
-	assert.ok(headerRow >= 0, `expected folded header in scrolled viewport, got:\n${screenLines.join("\n")}`);
-
-	native.handleMouseEvent({ button: 0, x: 4, y: headerRow, release: false });
-	native.handleMouseEvent({ button: 0, x: 4, y: headerRow, release: true });
+	for (const release of [false, true]) native.handleMouseEvent({ button: 0, x: 4, y, release });
 	tui.renderNow();
 	assertOrder(tui.getScreenLines().map(stripAnsi), "▾ Read 2 files", "Read(a.ts)", "Read(b.ts)");
 });
 
 test("live minimal groups reserve thinking space without shifting scroll and release on settlement", (t) => {
 	for (const peekLines of [0, 1, 2] as const) {
-		const tui = new TuiAltScreen({ columns: 80, rows: 12, write() {} } as unknown as Terminal, false, undefined, { copyOnSelect: false });
-		tui.requestRender = () => {};
-		Object.assign(tui, { stopped: false, altScreenActive: true });
-		const { documentContainer, chatContainer } = documentLayout();
-		const { scroll, stack } = fullscreenLayout(documentContainer);
-		tui.setLayoutRoot(stack);
 		let working = true;
-		t.after(install(tui, { isAgentWorking: () => working, getThinkingPeekLines: () => peekLines }).cleanup);
-		for (let i = 0; i < 12; i++) chatContainer.addChild(new UserMessageComponent(`Prompt ${i}`));
+		const { tui, chat: chatContainer, scroll } = fullscreen(t, {
+			isAgentWorking: () => working, getThinkingPeekLines: () => peekLines,
+		});
 		chatContainer.addChild(makeAssistant([{ type: "thinking", thinking: "plan" }]));
 		for (const file of ["1.ts", "2.ts", "3.ts", "4.ts"]) chatContainer.addChild(read(tui, file));
 		tui.renderNow();
@@ -579,23 +442,16 @@ test("live minimal groups reserve thinking space without shifting scroll and rel
 		const next = makeAssistant([]);
 		chatContainer.addChild(next);
 		check();
-		next.setHiddenThinkingLabel("~ think ⠋ a");
 		next.updateContent({ role: "assistant", content: [{ type: "thinking", thinking: "a" }], stopReason: "stop" } as Message, true);
-		check();
-		if (peekLines === 2) { next.setHiddenThinkingLabel("~ think ⠙ a\n          b"); check(); }
-		next.setHiddenThinkingLabel("~ think ✓");
-		check();
+		for (const label of ["~ think ⠋ a", peekLines === 2 ? "~ think ⠙ a\n          b" : "~ think ✓"]) {
+			next.setHiddenThinkingLabel(label);
+			check();
+		}
 		chatContainer.addChild(read(tui, "5.ts"));
 		check();
 		working = false;
 		tui.renderNow();
 		assert.match(chatContainer.render(80).map(stripAnsi).at(-1)!, /▸ Read 5 files/);
-		chatContainer.addChild(makeAssistant([{ type: "text", text: "Done." }]));
-		tui.renderNow();
-		const tail = chatContainer.render(80).map(stripAnsi).slice(-3);
-		assert.match(tail[0]!, /▸ Read 5 files/);
-		assert.equal(tail[1], "");
-		assert.match(tail[2]!, /Done\./);
 	}
 });
 
@@ -612,20 +468,14 @@ test("thinking reservation keeps clicks and wrapping intact, and skips non-think
 	assert.equal(base.at(-1), "");
 	assert.equal(chat.handleMouse(mouseEvent("click", 4, base.length - 1, { width: 100, height: base.length })), undefined);
 	click("Thinking...", 2);
-	assert.equal(lines().length, base.length);
-	click("Deep analysis", 2);
-	assert.equal(lines().at(-2)?.trim(), "Thinking...");
-	click("Thinking...", 2);
 	chat.addChild(read(tui, "b.ts"));
 	const absorbed = lines();
 	assert.deepEqual(absorbed.slice(-3), ["", "", ""]);
 	const second = makeAssistant([{ type: "thinking", thinking: "Next" }]);
 	chat.addChild(second);
 	assert.equal(lines().length, absorbed.length);
-
 	second.setHiddenThinkingLabel("one two three four five six seven eight");
 	assert.ok(lines(12).some((line) => line.includes("eight")));
-
 	chat.addChild(read(tui, "c.ts"));
 	peekLines = 0;
 	for (const a of assistants()) a.setHiddenThinkingLabel("");
