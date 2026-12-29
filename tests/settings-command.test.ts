@@ -159,6 +159,8 @@ test("Pi discovers plugin themes, searches them, and only applies a preview afte
 	for (const character of "github light") press(character);
 	assert.match(output(), /搜索主题.*GitHub Light/s);
 	assert.doesNotMatch(output(), /Catppuccin Mocha.*Catppuccin Latte/s);
+	const githubLight = getThemeByName("open-tui-github-light")!;
+	assert.equal(component.render(80)[0], githubLight.bg("customMessageBg", " ".repeat(80)));
 	press("\x1b");
 	assert.doesNotMatch(output(), /搜索主题/);
 	press("/");
@@ -191,6 +193,10 @@ test("Pi discovers plugin themes, searches them, and only applies a preview afte
 	assert.match(output(), /应用主题 · Catppuccin Latte/);
 	assert.equal(piTheme.name, "dark");
 	assert.match(stripAnsi(selectedLine(component)), /取消/);
+	press("\x1b[A");
+	press("\r");
+	assert.equal(piTheme.name, "open-tui-catppuccin-latte");
+	initTheme("dark");
 	press("\x1b", 2);
 	press("\r");
 	press("\x1b[B");

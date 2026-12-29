@@ -557,9 +557,10 @@ function themeChoices(ui: ExtensionContext["ui"], current: string | undefined, c
 		{ label: copy.pluginThemes, items: plugins },
 		{ label: copy.otherThemes, items: other },
 	].filter((group) => group.items.length);
-	const selected = current && themes.has(current)
-		? current
-		: active[0]?.id ?? plugins[0]?.id ?? other[0]?.id ?? themes.keys().next().value;
+	const visibleItems = groups.flatMap((group) => group.items);
+	const selected = visibleItems.find((item) => item.id === current)?.id
+		?? visibleItems[0]?.id
+		?? (current && themes.has(current) ? current : themes.keys().next().value);
 	return selected ? { themes, groups, selected, confirmation: "", query, searching: false } : undefined;
 }
 
@@ -805,7 +806,7 @@ class SettingsUi implements SettingsUiHandle {
 
 	handleInput(data: string): void {
 		if (this.picker) {
-			if (this.picker.searching && this.themeSearch && this.themeSearchFocused) {
+			if (this.picker.searching && this.themeSearch && this.themeSearchFocused && !this.picker.confirmation) {
 				const search = this.themeSearch;
 				const before = search.getValue();
 				search.handleInput(data);
