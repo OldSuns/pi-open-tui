@@ -216,6 +216,11 @@ function renderContextBar(
 	return `${contextIcon} ${renderBar(theme, contextPct, barWidth, resolveIconMode(iconMode) === "ascii")} ${pctText} ${theme.fg("dim", "·")} ${ctxText}`;
 }
 
+function formatSessionCost(cost: number): string {
+	const amount = cost.toFixed(4);
+	return cost > 0 && amount === "0.0000" ? "<$0.0001" : `$${amount}`;
+}
+
 function renderStatsSegments(
 	theme: Theme,
 	totals: UsageTotals,
@@ -235,7 +240,7 @@ function renderStatsSegments(
 	}
 	return {
 		tokens: stats.join(` ${theme.fg("dim", "|")} `),
-		cost: segments.cost ? theme.fg("warning", `${glyphs.cost} $${totals.cost.toFixed(3)}`) : "",
+		cost: segments.cost ? theme.fg("warning", formatSessionCost(totals.cost)) : "",
 	};
 }
 
@@ -300,14 +305,23 @@ export interface InlineFooterLines {
  * ellipsis and only then disappears. Keeps the assembled border inside its
  * budget so editor-side truncation never eats the right corner.
  */
-function fitInlineLine(left: string, right: string, width: number, theme: Theme): InlineFooterLine {
-	const rightWidth = visibleWidth(right);
-	if (rightWidth > width) {
-		return { left: "", right: truncateToWidth(right, width, theme.fg("dim", "...")) };
-	}
-	const availableForLeft = width - rightWidth - 1;
+function fitInlineLine(
+	left: string,
+	stats: ReturnType<typeof renderStatsSegments>,
+	width: number,
+	theme: Theme,
+): InlineFooterLine {
+	// Reserve the whole amount before shortening tokens. Never show a partial price.
+	const separator = ` ${theme.fg("dim", "|")} `;
+	const costWidth = visibleWidth(stats.cost);
+	const cost = costWidth <= width ? stats.cost : "";
+	const tokenWidth = cost ? width - costWidth - visibleWidth(separator) : width;
+	const ellipsis = theme.fg("dim", "...");
+	const tokens = tokenWidth > 0 ? truncateToWidth(stats.tokens, tokenWidth, ellipsis) : "";
+	const right = [tokens, cost].filter(Boolean).join(separator);
+	const availableForLeft = width - visibleWidth(right) - 1;
 	if (availableForLeft <= 0) return { left: "", right };
-	return { left: truncateToWidth(left, availableForLeft, theme.fg("dim", "...")), right };
+	return { left: truncateToWidth(left, availableForLeft, ellipsis), right };
 }
 
 export interface FooterHandle {
@@ -522,10 +536,9 @@ function buildFooterParts(
 	}
 	const modelBlock = modelParts.join(theme.fg("dim", " · "));
 	const stats = renderStatsSegments(theme, totals, glyphs, segments);
-	const statsBlock = [stats.tokens, stats.cost].filter(Boolean).join(` ${theme.fg("dim", "|")} `);
 	builtins.model = { text: modelBlock, priority: 0 };
 	builtins.tokens = { text: stats.tokens, priority: 2 };
-	builtins.cost = { text: stats.cost, priority: 1 };
+	builtins.cost = { text: stats.cost, priority: 1, truncate: () => "" };
 	const statuses = segments.extensionStatuses ? collectExtensionStatuses(footerData) : [];
 	if (segments.extensionStatusesInMainRow) {
 		for (const [index, status] of statuses.entries()) {
@@ -539,7 +552,7 @@ function buildFooterParts(
 		}
 	}
 	const contributedBottom = fitContributedRow(2, "plain", builtins, contributions, width, theme);
-	const bottom = contributedBottom ?? fitInlineLine(modelBlock, statsBlock, width, theme);
+	const bottom = contributedBottom ?? fitInlineLine(modelBlock, stats, width, theme);
 	return { builtins, contributions, statuses, contributedBottom, bottom };
 }
 

@@ -13,7 +13,6 @@ export interface IconGlyphs {
 	input: string;
 	output: string;
 	cacheHit: string;
-	cost: string;
 	speed: string;
 	latency: string;
 	stall: string;
@@ -50,7 +49,6 @@ const GLYPH_TABLE: Record<keyof IconGlyphs, readonly [string, string, string]> =
 	input: ["", "↑", "↑"],
 	output: ["", "↓", "↓"],
 	cacheHit: ["", "💾", "c"],
-	cost: ["", "$", "$"],
 	speed: ["󰓅", "⚡", ">"],
 	latency: ["", "⌛", "~"],
 	stall: ["", "⚠", "!"],
