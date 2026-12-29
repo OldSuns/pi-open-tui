@@ -608,7 +608,7 @@ test("ASCII footer renders icons as semantic labels", () => {
 	const output = component.render(160).join("\n");
 	for (const expected of [
 		"@", "* main", "!2", "node 24.6.0", "o working", "#", "M", "~ high",
-		"↑ 32k (U 27k + R 5.0k)", "↓ 12", "c 15.6%", "$0.01000000", "& goal active",
+		"↑ 32k (U 27k + R 5.0k)", "↓ 12", "c 15.6%", "$0.0100", "& goal active",
 	]) assert.ok(output.includes(expected), `missing ${expected}\n${output}`);
 	assert.equal(extensionStatusReads, 1);
 
@@ -621,16 +621,35 @@ test("ASCII footer renders icons as semantic labels", () => {
 	assert.equal(extensionStatusReads, 1);
 });
 
-test("footer cost keeps sub-cent precision without a currency glyph", (t) => {
-	const tinyEntry = {
-		id: "tiny", type: "message",
-		message: { role: "assistant", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.000176767 } } },
-	};
-	const { component, handle } = footerFixture({ entries: [tinyEntry] });
+test("plain and inline footers keep the four-decimal cost intact on narrow rows", (t) => {
+	const entry = structuredClone(usageEntry);
+	entry.message.usage.cost.total = 0.000176767;
+	const { component, handle, config } = footerFixture({ entries: [entry] });
 	t.after(() => handle.cleanup());
-	const output = stripAnsi(component.render(160).join("\n"));
-	assert.match(output, /\$0\.00017677(?!\d)/);
-	assert.doesNotMatch(output, /\$ \$/);
+	const amount = "$0.0002";
+	for (const width of [6, 7, 16, 48, 49, 160]) {
+		const { left, right } = handle.renderInline(width)!.bottom;
+		for (const row of [component.render(width)[1]!, [left, right].filter(Boolean).join(" ")]) {
+			assert.ok(visibleWidth(row) <= width);
+			const text = stripAnsi(row).trimEnd();
+			if (width < amount.length) assert.doesNotMatch(text, /\$/);
+			else assert.equal(text.slice(text.indexOf("$")), amount);
+		}
+	}
+	config.footerSegments.cost = false;
+	assert.doesNotMatch(component.render(48)[1]!, /\$/);
+});
+
+test("a contributed footer row drops the whole cost before truncating tokens", (t) => {
+	const { component, handle, config } = footerFixture({
+		entries: [usageEntry], statuses: () => new Map([["goal", "active"]]),
+	});
+	t.after(() => handle.cleanup());
+	config.footerSegments.extensionStatusesInMainRow = true;
+	for (const row of [component.render(48)[1]!, handle.renderInline(48)!.bottom.right]) {
+		assert.match(stripAnsi(row), /c 15\.6%$/);
+		assert.doesNotMatch(row, /\$/);
+	}
 });
 
 test("host and session labels follow visibility, glyph and spacing settings", () => {

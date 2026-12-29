@@ -93,7 +93,7 @@ See [editor compatibility and layout](./docs/implementation.md#editor-and-layout
 After each completed agent run, `pi-open-tui` displays a single transient summary across its assistant turns:
 
 ```text
-> TPS 42.5 tok/s | ~ TTFT 1.2s | + 29.7s | ↑ 567 | ↓ 1.2k | ! stall 1x / 4.3s | $ $3.60/M
+> TPS 42.5 tok/s | ~ TTFT 1.2s | + 29.7s | ↑ 567 | ↓ 1.2k | ! stall 1x / 4.3s | $3.60/M
 ```
 
 - **TPS** divides provider-reported output tokens by generation time (including wait and stalls, excluding tool execution between turns). While streaming, the footer timer also shows a live speed estimate like `~54 tok/s`.
