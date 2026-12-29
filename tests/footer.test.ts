@@ -608,7 +608,7 @@ test("ASCII footer renders icons as semantic labels", () => {
 	const output = component.render(160).join("\n");
 	for (const expected of [
 		"@", "* main", "!2", "node 24.6.0", "o working", "#", "M", "~ high",
-		"↑ 32k (U 27k + R 5.0k)", "↓ 12", "c 15.6%", "$ $0.010", "& goal active",
+		"↑ 32k (U 27k + R 5.0k)", "↓ 12", "CH 15.6%", "$0.010", "& goal active",
 	]) assert.ok(output.includes(expected), `missing ${expected}\n${output}`);
 	assert.equal(extensionStatusReads, 1);
 
@@ -619,6 +619,47 @@ test("ASCII footer renders icons as semantic labels", () => {
 		assert.doesNotMatch(handle.renderInline(160)!.bottom.left, /goal active/);
 	}
 	assert.equal(extensionStatusReads, 1);
+});
+
+test("icon styles refresh both layouts and fit branch delimiters and cache markers", () => {
+	const fixture = footerFixture({
+		entries: [usageEntry], effort: "high", state: { git: { ...emptyGitStatus(), branch: "main" }, lastDoneIn: 3000 },
+	});
+	const { config, component, handle } = fixture;
+	for (const [mode, style, branch, cache] of [
+		["nerd", "classic", " main", ""], ["nerd", "minimal", " main", ""],
+		["unicode", "classic", "(main)", "🎯"], ["unicode", "minimal", "(main)", "◎"],
+		["ascii", "classic", "* main", "CH"], ["ascii", "minimal", "(main)", "CH"],
+	] as const) {
+		config.icons = { mode, style };
+		for (const line of topRows(fixture, 120)) {
+			assert.ok(line.includes(branch), line);
+			assert.equal(line.includes("done"), style === "classic");
+			assert.doesNotMatch(line, /^ /);
+		}
+		const { left, right } = handle.renderInline(120)!.bottom;
+		for (const line of [component.render(120)[1], left + " " + right]) {
+			assert.ok(line.includes(cache + " 15.6%"), line);
+			assert.doesNotMatch(line, /^ · |\$ \$/);
+		}
+		const narrow = handle.renderInline(68)!.bottom;
+		for (const line of [component.render(68)[1], narrow.left + " " + narrow.right]) {
+			assert.ok(line.includes("gpt-5") && line.includes(cache + " 15.6%"), line);
+			assert.doesNotMatch(line, /\(U /);
+		}
+		for (const width of [14, 35, 68]) {
+			for (const line of component.render(width)) assert.ok(visibleWidth(line) <= width);
+		}
+	}
+	config.icons.mode = "unicode";
+	fixture.state.git.branch = "feature/a-very-long-name";
+	Object.assign(config.footerSegments, { cwd: false, context: false });
+	fixture.state.lastDoneIn = undefined;
+	for (const row of topRows(fixture, 16)) assert.match(row, /^\(feat.*\.\.\.\)$/);
+	for (const row of topRows(fixture, 5)) assert.equal(row, "");
+	fixture.state.git = { ...emptyGitStatus(), commit: { detached: true, oid: "abcdef123", tag: null } };
+	for (const row of topRows(fixture, 6)) assert.equal(row, "(HEAD)");
+	for (const row of topRows(fixture, 5)) assert.equal(row, "");
 });
 
 test("host and session labels follow visibility, glyph and spacing settings", () => {

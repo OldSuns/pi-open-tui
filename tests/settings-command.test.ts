@@ -4,17 +4,21 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import { DefaultResourceLoader, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { extensionEvents } from "./fixtures/events.ts";
 import { visibleWidth, type Component, type KeybindingsManager, type TUI } from "@earendil-works/pi-tui";
 import { CURSOR_STYLES, DEFAULT_CONFIG, loadConfig, saveConfig, type OpenTuiConfig } from "../extensions/open-tui/config.ts";
 import { installEditor } from "../extensions/open-tui/editor.ts";
 import { registerSettingsCommand } from "../extensions/open-tui/settings-command.ts";
-import { agentDirectory, cursorTui, plainTheme as theme, temporaryDirectory } from "./fixtures/test-helpers.ts";
+import { agentDirectory, cursorTui, mouseEvent, plainTheme as theme, temporaryDirectory } from "./fixtures/test-helpers.ts";
+import {
+	getAvailableThemesWithPaths, getThemeByName, initTheme, setRegisteredThemes, setTheme, theme as piTheme,
+} from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import { stripAnsi } from "../extensions/open-tui/utils.ts";
 
 type SettingsComponent = Component & { handleInput(data: string): void };
 
-function openSettings(config = structuredClone(DEFAULT_CONFIG), onChange?: (config: OpenTuiConfig) => void) {
+function openSettings(config = structuredClone(DEFAULT_CONFIG), onChange?: (config: OpenTuiConfig) => void, activeTheme = theme) {
 	let commandHandler: ((args: string, ctx: ExtensionContext) => Promise<void> | void) | undefined;
 	let component: SettingsComponent | undefined;
 	let closed = false, overlayClosed = false;
@@ -29,9 +33,10 @@ function openSettings(config = structuredClone(DEFAULT_CONFIG), onChange?: (conf
 	const { tui } = cursorTui();
 	type Factory = (tui: TUI, theme: Theme, keys: KeybindingsManager, done: () => void) => SettingsComponent;
 	const custom = (factory: Factory) => new Promise<void>((resolve) => {
-		component = factory(tui, theme, {} as KeybindingsManager, () => { closed = true; resolve(); });
+		component = factory(tui, activeTheme, {} as KeybindingsManager, () => { closed = true; resolve(); });
 	});
-	const ctx = { hasUI: true, mode: "tui", ui: { custom } } as unknown as ExtensionContext;
+	const ui = { custom, getAllThemes: getAvailableThemesWithPaths, getTheme: getThemeByName, setTheme };
+	const ctx = { hasUI: true, mode: "tui", ui } as unknown as ExtensionContext;
 	assert.ok(commandHandler);
 	const closePromise = Promise.resolve(commandHandler("", ctx));
 	assert.ok(component);
@@ -76,7 +81,7 @@ test("previews cursor styles from the Appearance tab", async () => {
 	} } as unknown as ExtensionContext);
 	const settings = openSettings(undefined, (config) => editor.setCursorStyle(config.cursorStyle));
 	settings.press("\t");
-	settings.press("\x1b[B");
+	settings.press("\x1b[B", 3);
 	for (const [cursorStyle, label] of [
 		["bar", "Bar"], ["barBlink", "Bar (blink)"], ["underline", "Underline"],
 		["underlineBlink", "Underline (blink)"], ["block", "Block"],
@@ -98,7 +103,7 @@ test("keyboard toggles retain selection across tabs and update only the intended
 	const cases: [number, number, RegExp, (config: OpenTuiConfig) => boolean][] = [
 		[0, 4, /Copy buttons/, c => c.copyButtons],
 		[0, 6, /Embed footer/, c => c.inlineFooter],
-		[1, 2, /Completion position/, c => c.floatingAutocomplete],
+		[1, 4, /Completion position/, c => c.floatingAutocomplete],
 		[2, 1, /Hostname/, c => c.footerSegments.hostname],
 		[2, 3, /Git branch/, c => c.footerSegments.gitBranch],
 		[2, 9, /Live speed/, c => c.footerSegments.liveTps],
@@ -116,6 +121,82 @@ test("keyboard toggles retain selection across tabs and update only the intended
 		press("\t", 4);
 		assert.match(selectedLine(component), label);
 	}
+});
+
+test("Pi discovers six plugin themes and only applies a preview after confirmation", async (t) => {
+	const { agentDir } = agentDirectory(t);
+	const loader = new DefaultResourceLoader({
+		cwd: agentDir, agentDir, additionalExtensionPaths: [process.cwd()],
+		noSkills: true, noPromptTemplates: true, noContextFiles: true,
+	});
+	await loader.reload();
+	const { themes, diagnostics } = loader.getThemes();
+	assert.deepEqual(diagnostics, []);
+	assert.deepEqual(themes.map((item) => item.name).sort(), [
+		"open-tui-catppuccin-latte", "open-tui-catppuccin-mocha", "open-tui-dracula",
+		"open-tui-gruvbox-dark", "open-tui-nord", "open-tui-tokyo-night",
+	]);
+	assert.deepEqual(themes.filter((item) => item.appearance === "light").map((item) => item.name), ["open-tui-catppuccin-latte"]);
+	setRegisteredThemes(themes);
+	initTheme("dark");
+	t.after(() => { setRegisteredThemes([]); initTheme("dark"); });
+	const { component, press, terminal } = openSettings({ ...DEFAULT_CONFIG, settingsLanguage: "zh" }, undefined, piTheme);
+	const output = () => stripAnsi(component.render(80).join("\n"));
+	press("\t");
+	assert.match(output(), /全局主题.*图标风格.*补全位置.*预览.*project/s);
+	const sample = component.render(80).find((line) => line.includes("project"))!;
+	assert.equal(sample.indexOf("\x1b[49m"), sample.length - 5);
+	press("\r");
+	assert.match(output(), /当前主题.*Dark +✓.*插件主题.*Catppuccin Mocha +■ ■ ■ ■ ■.*其他主题/s);
+	assert.doesNotMatch(output(), /跟随 Pi|深浅色配对/);
+	assert.match(stripAnsi(component.render(26).join("\n")), /Catppuccin Mocha.*Catppuccin Latte/s);
+	const latteRow = component.render(80).findIndex((line) => line.includes("Catppuccin Latte"));
+	assert.ok(latteRow > 0);
+	for (const type of ["press", "click"] as const) {
+		component.handleMouse?.(mouseEvent(type, 5, latteRow, { width: 80, height: 24 }));
+	}
+	assert.match(output(), /应用主题 · Catppuccin Latte/);
+	assert.equal(piTheme.name, "dark");
+	assert.match(stripAnsi(selectedLine(component)), /取消/);
+	press("\x1b", 2);
+	press("\r");
+	press("\x1b[B");
+	assert.equal(piTheme.name, "dark");
+	const mocha = getThemeByName("open-tui-catppuccin-mocha")!;
+	assert.equal(component.render(80)[0], mocha.bg("customMessageBg", " ".repeat(80)));
+	press("\r");
+	assert.match(output(), /深浅色配对/);
+	assert.equal(piTheme.name, "dark");
+	Object.assign(terminal, { rows: 6 });
+	assert.ok(component.render(20).length <= 6);
+	Object.assign(terminal, { rows: 24 });
+	press("\x1b[B");
+	assert.ok(component.render(40).every((line) => visibleWidth(line) <= 40));
+	assert.match(stripAnsi(selectedLine(component, 40)), /应用主题/);
+	press("\r");
+	assert.equal(piTheme.name, mocha.name);
+	assert.match(output(), /全局主题 +Catppuccin Mocha/);
+});
+
+test("icon style and mode preview independently, persist together and tolerate legacy settings", (t) => {
+	const { path } = agentDirectory(t);
+	writeFileSync(path, JSON.stringify({ icons: { mode: "unicode" } }), "utf8");
+	const { component, press, getConfig } = openSettings(loadConfig());
+	press("\t");
+	assert.match(selectedLine(component), /Global theme/);
+	assert.match(component.render(80).join("\n"), /\(main\).*🎯/);
+	press("\x1b[B", 2);
+	press(" ");
+	assert.match(component.render(80).join("\n"), /\(main\).*◎/);
+	press("\x1b[A");
+	press("\r");
+	assert.deepEqual(getConfig().icons, { mode: "ascii", style: "minimal" });
+	assert.ok(saveConfig(getConfig()));
+	assert.deepEqual(loadConfig().icons, getConfig().icons);
+	writeFileSync(path, JSON.stringify({ icons: { mode: "bad", style: "minimal" } }), "utf8");
+	assert.deepEqual(loadConfig().icons, { mode: "auto", style: "minimal" });
+	writeFileSync(path, JSON.stringify({ icons: { mode: "nerd", style: "bad" } }), "utf8");
+	assert.deepEqual(loadConfig().icons, { mode: "nerd", style: "classic" });
 });
 
 test("settings preserve JSON-only CWD formats and round-trip cursor styles", (t) => {
@@ -145,7 +226,7 @@ test("language, thinking and tool cycles preserve hidden extension options", () 
 	assert.match(output(), /Open TUI 设置.*常规.*界面语言.*简体中文/s);
 	press("\x1b[C");
 	assert.match(output(), /\[外观\].*图标模式.*光标样式.*补全位置.*下方（默认）/s);
-	press("\x1b[B");
+	press("\x1b[B", 3);
 	press("\r", 2);
 	assert.match(selectedLine(component), /闪烁竖线/);
 	press("\x1b[C", 2);

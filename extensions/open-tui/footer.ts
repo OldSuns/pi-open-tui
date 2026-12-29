@@ -4,7 +4,7 @@ import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works
 import type { OpenTuiConfig } from "./config.ts";
 import type { FooterBuiltinSegment, FooterPosition, RegisteredFooterSegment } from "./footer-segments.ts";
 import type { IconGlyphs } from "./icons.ts";
-import { resolveGlyphs, resolveIconMode, runtimeSymbol } from "./icons.ts";
+import { branchLabel, iconPrefix, resolveGlyphs, resolveIconMode, runtimeSymbol } from "./icons.ts";
 import type { GitStatus } from "./git.ts";
 import type { RuntimeInfo } from "./runtime.ts";
 import type { LiveTps } from "./telemetry.ts";
@@ -45,8 +45,8 @@ function spaceFooterIcon(glyph: string): string {
 
 const SPACED_GLYPHS = new WeakMap<IconGlyphs, IconGlyphs>();
 
-function resolveFooterGlyphs(mode: OpenTuiConfig["icons"]["mode"], nerdSpacing: boolean): IconGlyphs {
-	const base = resolveGlyphs(mode);
+export function resolveFooterGlyphs(icons: OpenTuiConfig["icons"], nerdSpacing: boolean): IconGlyphs {
+	const base = resolveGlyphs(icons.mode, icons.style);
 	if (!nerdSpacing) return base;
 	let spaced = SPACED_GLYPHS.get(base);
 	if (!spaced) {
@@ -78,7 +78,7 @@ function renderContextCompact(theme: Theme, ctx: ExtensionContext, contextUsage:
 	if (contextWindow <= 0) return "";
 	const contextPct = contextUsage?.percent ?? 0;
 	const pctText = theme.fg(stressColor(contextPct), `${contextPct.toFixed(1)}%`);
-	return showBar ? `${theme.fg(stressColor(contextPct), glyphs.context)} ${pctText}` : pctText;
+	return showBar && glyphs.context ? `${theme.fg(stressColor(contextPct), glyphs.context)} ${pctText}` : pctText;
 }
 
 function renderGitSegment(
@@ -90,13 +90,14 @@ function renderGitSegment(
 	let identity = "";
 	let compactIdentity = "";
 	const branch = segments.gitBranch && git.branch ? sanitizeTerminalText(git.branch) : undefined;
-	const branchPrefix = `${theme.fg("mdLink", glyphs.git)} `;
+	const label = (name: string) => theme.fg("mdLink", branchLabel(glyphs, name));
+	const head = () => theme.fg("warning", branchLabel(glyphs, "HEAD"));
 	if (segments.gitBranch) {
 		if (branch) {
-			identity = branchPrefix + theme.fg("mdLink", branch);
-			compactIdentity = branchPrefix + theme.fg("mdLink", truncateBranch(branch, 20));
+			identity = label(branch);
+			compactIdentity = label(truncateBranch(branch, 20));
 		} else if (git.commit?.detached) {
-			identity = `${theme.fg("warning", glyphs.git)} ${theme.fg("warning", "HEAD")}`;
+			identity = head();
 			const oid = git.commit.oid ? sanitizeTerminalText(git.commit.oid) : "";
 			if (oid) {
 				identity += ` ${theme.fg("dim", oid.slice(0, 7))}`;
@@ -151,14 +152,15 @@ function renderGitSegment(
 			const identityBudget = budget - visibleWidth(status) - (status ? 1 : 0);
 			if (visibleWidth(compactIdentity) <= identityBudget) return combine(compactIdentity);
 			if (branch) {
-				const branchBudget = identityBudget - visibleWidth(branchPrefix);
+				const branchBudget = identityBudget - visibleWidth(branchLabel(glyphs, ""));
 				if (branchBudget > visibleWidth(ellipsis)) {
-					return combine(branchPrefix + theme.fg("mdLink", truncateBranch(branch, branchBudget)));
+					return combine(label(truncateBranch(branch, branchBudget)));
 				}
 			}
 			// Detached HEAD and its hash stay together when status needs the space.
 			if (status) return status;
-			return truncateToWidth(branch ? compactIdentity : theme.fg("warning", `${glyphs.git} HEAD`), budget, ellipsis);
+			if (glyphs.git === "()") return !branch && visibleWidth(head()) <= budget ? head() : "";
+			return truncateToWidth(branch ? compactIdentity : head(), budget, ellipsis);
 		},
 	};
 }
@@ -178,12 +180,12 @@ function renderRuntimeSegment(
 	return label;
 }
 
-function renderTimerSegment(theme: Theme, state: FooterState, glyphs: IconGlyphs): string {
+function renderTimerSegment(theme: Theme, state: FooterState, glyphs: IconGlyphs, minimal: boolean): string {
 	if (state.workingSince !== undefined) {
-		return `${theme.fg("accent", glyphs.working)} ${theme.fg("dim", "working")} ${theme.fg("accent", formatDuration(Date.now() - state.workingSince))}`;
+		return `${theme.fg("accent", glyphs.working)} ${minimal ? "" : theme.fg("dim", "working ")}${theme.fg("accent", formatDuration(Date.now() - state.workingSince))}`;
 	}
 	if (state.lastDoneIn !== undefined) {
-		return `${theme.fg("success", glyphs.done)} ${theme.fg("success", "done")} ${theme.fg("text", formatDuration(state.lastDoneIn))}`;
+		return `${theme.fg("success", glyphs.done)} ${minimal ? "" : theme.fg("success", "done ")}${theme.fg("text", formatDuration(state.lastDoneIn))}`;
 	}
 	return "";
 }
@@ -208,12 +210,12 @@ function renderContextBar(
 	const pctText = theme.fg(stressColor(contextPct), `${contextPct.toFixed(1)}%`);
 	const ctxText = `${theme.fg("text", fmtTokens(contextTokens))}${theme.fg("dim", "/")}${theme.fg("text", fmtTokens(contextWindow))}`;
 	if (!showBar) return `${pctText} ${theme.fg("dim", "·")} ${ctxText}`;
-	const contextIcon = theme.fg(stressColor(contextPct), glyphs.context);
+	const contextIcon = glyphs.context ? theme.fg(stressColor(contextPct), iconPrefix(glyphs.context)) : "";
 	// Cap the bar at `width - reserved` (with a floor of 4) so the full form
 	// never forces the left segments out before compact/drop logic kicks in.
-	const reserved = visibleWidth(contextIcon) + visibleWidth(pctText) + visibleWidth(ctxText) + 5 + 2;
+	const reserved = visibleWidth(contextIcon) + visibleWidth(pctText) + visibleWidth(ctxText) + 4 + 2;
 	const barWidth = Math.max(4, Math.min(12, width - reserved));
-	return `${contextIcon} ${renderBar(theme, contextPct, barWidth, resolveIconMode(iconMode) === "ascii")} ${pctText} ${theme.fg("dim", "·")} ${ctxText}`;
+	return `${contextIcon}${renderBar(theme, contextPct, barWidth, resolveIconMode(iconMode) === "ascii")} ${pctText} ${theme.fg("dim", "·")} ${ctxText}`;
 }
 
 function renderStatsSegments(
@@ -221,10 +223,12 @@ function renderStatsSegments(
 	totals: UsageTotals,
 	glyphs: IconGlyphs,
 	segments: OpenTuiConfig["footerSegments"],
+	compact = false,
 ): { tokens: string; cost: string } {
 	const stats: string[] = [];
 	if (segments.tokens) {
-		stats.push(theme.fg("accent", `${glyphs.input} ${formatInputBreakdown(totals.input, totals.cacheRead)}`));
+		const input = compact ? fmtTokens(totals.input + totals.cacheRead) : formatInputBreakdown(totals.input, totals.cacheRead);
+		stats.push(theme.fg("accent", `${glyphs.input} ${input}`));
 		stats.push(theme.fg("success", `${glyphs.output} ${fmtTokens(totals.output)}`));
 		// ponytail: hide cache-hit rate when the provider never reported cache
 		// tokens — avoids a misleading "0%" on providers without prompt caching.
@@ -235,7 +239,7 @@ function renderStatsSegments(
 	}
 	return {
 		tokens: stats.join(` ${theme.fg("dim", "|")} `),
-		cost: segments.cost ? theme.fg("warning", `${glyphs.cost} $${totals.cost.toFixed(3)}`) : "",
+		cost: segments.cost ? theme.fg("warning", `$${totals.cost.toFixed(3)}`) : "",
 	};
 }
 
@@ -447,7 +451,7 @@ function buildFooterParts(
 		const full = config.footerCwdFormat === "full";
 		const displayPath = full ? safeCwd : config.footerCwdFormat === "auto" ? safeAutoPath : safeBasename;
 		const compactPath = full ? truncatePath(safeCwd, maxCwd) : truncateToWidth(safeBasename, maxCwd, "...");
-		const cwdPrefix = `${theme.fg("mdLink", glyphs.cwd)} `;
+		const cwdPrefix = glyphs.cwd ? theme.fg("mdLink", iconPrefix(glyphs.cwd)) : "";
 		const accent = (text: string) => theme.fg("accent", text);
 		builtins.cwd = {
 			text: `${cwdPrefix}${accent(displayPath)}`,
@@ -485,12 +489,12 @@ function buildFooterParts(
 		const runtimeSeg = renderRuntimeSegment(theme, state.runtime, config.icons.mode, segments.nerdIconSpacing);
 		if (runtimeSeg) builtins.runtime = { text: runtimeSeg, priority: 0 };
 	}
-	const timerSeg = renderTimerSegment(theme, state, glyphs);
+	const timerSeg = renderTimerSegment(theme, state, glyphs, config.icons.style === "minimal");
 	if (timerSeg) {
 		const liveTps = state.workingSince !== undefined && segments.liveTps ? getLiveTps() : null;
 		const text = liveTps === null
 			? timerSeg
-			: `${timerSeg} ${theme.fg("dim", "·")} ${theme.fg(liveTps.stale ? "dim" : "accent", `${glyphs.speed} ~${Math.round(liveTps.tps)} tok/s`)}`;
+			: `${timerSeg} ${theme.fg("dim", "·")} ${theme.fg(liveTps.stale ? "dim" : "accent", `${iconPrefix(glyphs.speed)}~${Math.round(liveTps.tps)} tok/s`)}`;
 		// Narrow widths shed the live TPS before the timer itself.
 		builtins.timer = { text, compactText: liveTps === null ? undefined : timerSeg, priority: 3 };
 	}
@@ -510,7 +514,7 @@ function buildFooterParts(
 		}
 	}
 
-	const modelParts: string[] = [theme.fg("mdLink", glyphs.model)];
+	const modelParts: string[] = [];
 	const provider = meta.provider ? sanitizeTerminalText(meta.provider) : "";
 	if (provider && provider !== "Unknown") {
 		modelParts.push(theme.fg(providerColor(sanitizeTerminalText(ctx.model?.provider ?? "none")), provider));
@@ -518,11 +522,18 @@ function buildFooterParts(
 	modelParts.push(theme.fg("text", sanitizeTerminalText(meta.model)));
 	const effort = meta.effort ? sanitizeTerminalText(meta.effort) : "";
 	if (effort && effort !== "off") {
-		modelParts.push(theme.fg(effortColor(effort), `${glyphs.thinking} ${effort}`));
+		modelParts.push(theme.fg(effortColor(effort), iconPrefix(glyphs.thinking) + effort));
 	}
-	const modelBlock = modelParts.join(theme.fg("dim", " · "));
-	const stats = renderStatsSegments(theme, totals, glyphs, segments);
-	const statsBlock = [stats.tokens, stats.cost].filter(Boolean).join(` ${theme.fg("dim", "|")} `);
+	const modelPrefix = glyphs.model ? theme.fg("mdLink", iconPrefix(glyphs.model)) : "";
+	const modelBlock = modelPrefix + modelParts.join(theme.fg("dim", " · "));
+	let stats = renderStatsSegments(theme, totals, glyphs, segments);
+	const joinStats = () => [stats.tokens, stats.cost].filter(Boolean).join(` ${theme.fg("dim", "|")} `);
+	let statsBlock = joinStats();
+	// Keep the model and hit rate visible before spending columns on the input breakdown.
+	if (segments.tokens && totals.cacheRead > 0 && visibleWidth(modelBlock) + visibleWidth(statsBlock) + 1 > width) {
+		stats = renderStatsSegments(theme, totals, glyphs, segments, true);
+		statsBlock = joinStats();
+	}
 	builtins.model = { text: modelBlock, priority: 0 };
 	builtins.tokens = { text: stats.tokens, priority: 2 };
 	builtins.cost = { text: stats.cost, priority: 1 };
@@ -567,7 +578,7 @@ export function installFooter(
 		renderInline = (width) => {
 			if (width <= 0) return { top: { left: "", right: "" }, bottom: { left: "", right: "" } };
 			const config = getConfig();
-			const glyphs = resolveFooterGlyphs(config.icons.mode, config.footerSegments.nerdIconSpacing);
+			const glyphs = resolveFooterGlyphs(config.icons, config.footerSegments.nerdIconSpacing);
 			const { builtins, contributions, bottom } = buildFooterParts(
 				ctx, getState(), config, getModelMeta(), theme, footerData, width, liveTps, extSegments, glyphs,
 			);
@@ -600,10 +611,10 @@ export function installFooter(
 					const statuses = collectExtensionStatuses(footerData);
 					if (statuses.length === 0) return [];
 					return renderExtensionStatusLines(
-						theme, statuses, resolveFooterGlyphs(config.icons.mode, segments.nerdIconSpacing), width,
+						theme, statuses, resolveFooterGlyphs(config.icons, segments.nerdIconSpacing), width,
 					);
 				}
-				const glyphs = resolveFooterGlyphs(config.icons.mode, segments.nerdIconSpacing);
+				const glyphs = resolveFooterGlyphs(config.icons, segments.nerdIconSpacing);
 				const { builtins, contributions, statuses, contributedBottom, bottom } = buildFooterParts(
 					ctx, getState(), config, getModelMeta(), theme, footerData, width, liveTps, extSegments, glyphs,
 				);

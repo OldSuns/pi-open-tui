@@ -1,4 +1,6 @@
-export type IconMode = "auto" | "nerd" | "unicode" | "ascii";
+export const ICON_MODES = ["auto", "nerd", "unicode", "ascii"] as const;
+export type IconMode = typeof ICON_MODES[number];
+export type IconStyle = "classic" | "minimal";
 
 export interface IconGlyphs {
 	cwd: string;
@@ -13,7 +15,6 @@ export interface IconGlyphs {
 	input: string;
 	output: string;
 	cacheHit: string;
-	cost: string;
 	speed: string;
 	latency: string;
 	stall: string;
@@ -40,7 +41,7 @@ const GLYPH_TABLE: Record<keyof IconGlyphs, readonly [string, string, string]> =
 	cwd: ["", "📁", "@"],
 	host: ["", "⌂", "h"],
 	session: ["", "🔖", "s"],
-	git: ["", "🌿", "*"],
+	git: ["", "()", "*"],
 	working: ["", "◷", "o"],
 	done: ["", "✓", "+"],
 	context: ["", "≡", "#"],
@@ -49,8 +50,7 @@ const GLYPH_TABLE: Record<keyof IconGlyphs, readonly [string, string, string]> =
 	// client network view: input = upload to API, output = download from API
 	input: ["", "↑", "↑"],
 	output: ["", "↓", "↓"],
-	cacheHit: ["", "💾", "c"],
-	cost: ["", "$", "$"],
+	cacheHit: ["", "🎯", "CH"],
 	speed: ["󰓅", "⚡", ">"],
 	latency: ["", "⌛", "~"],
 	stall: ["", "⚠", "!"],
@@ -78,6 +78,33 @@ const GLYPHS_BY_MODE: Record<"nerd" | "unicode" | "ascii", IconGlyphs> = {
 	ascii: pickGlyphs(2),
 };
 
+const MINIMAL_GLYPHS: typeof GLYPHS_BY_MODE = {
+	nerd: {
+		...GLYPHS_BY_MODE.nerd,
+		cwd: "", host: "", session: "", working: "", done: "", context: "",
+		model: "", thinking: "", input: "↑", output: "↓", cacheHit: "", speed: "",
+		latency: "", stall: "", extensions: "", toolCall: "›",
+	},
+	unicode: {
+		...GLYPHS_BY_MODE.unicode,
+		cwd: "", session: "#", working: "…", context: "", model: "", thinking: "",
+		cacheHit: "◎", speed: "", latency: "", extensions: "&", toolCall: "›",
+	},
+	ascii: {
+		...GLYPHS_BY_MODE.ascii,
+		cwd: "", git: "()", working: "...", context: "", model: "", thinking: "",
+		input: "in", output: "out", speed: "", latency: "", toolCall: ">",
+	},
+};
+
+export function iconPrefix(icon: string): string {
+	return icon ? `${icon} ` : "";
+}
+
+export function branchLabel(glyphs: IconGlyphs, name: string): string {
+	return glyphs.git === "()" ? `(${name})` : `${glyphs.git} ${name}`;
+}
+
 export function detectNerdFont(): boolean {
 	// TTY and locale checks are the only reliable signals available here. The
 	// terminal emulator owns font selection, so auto mode is optimistic once
@@ -94,8 +121,8 @@ export function resolveIconMode(mode: IconMode): "nerd" | "unicode" | "ascii" {
 	return process.env.SSH_TTY || process.env.SSH_CONNECTION ? "unicode" : "nerd";
 }
 
-export function resolveGlyphs(mode: IconMode): IconGlyphs {
-	return GLYPHS_BY_MODE[resolveIconMode(mode)];
+export function resolveGlyphs(mode: IconMode, style: IconStyle = "classic"): IconGlyphs {
+	return (style === "minimal" ? MINIMAL_GLYPHS : GLYPHS_BY_MODE)[resolveIconMode(mode)];
 }
 
 // [nerd, ascii] per runtime key.

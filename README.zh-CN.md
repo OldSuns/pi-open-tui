@@ -39,13 +39,17 @@ pi install npm:pi-open-tui
 pi -e npm:pi-open-tui
 ```
 
+### 配色主题
+
+在 `/open-tui` 的**外观 → 全局主题**中，「插件主题」提供 Catppuccin Mocha、Catppuccin Latte、Tokyo Night、Nord、Gruvbox Dark 和 Dracula，也可以选择其他已安装的 Pi 主题。用 ↑/↓ 预览整个窗口的配色，Enter 进入确认，Esc 返回。确认页默认选中「取消」。**确认应用后会更改整个 Pi 的配色，并替换原有的深浅色自动配对。** 深浅色配对可在 Pi 的 `/settings` 中设置。
+
 ### 字体与图标
 
 想要显示完整的图标，先安装一款 [Nerd Font](https://www.nerdfonts.com/font-downloads)，然后在终端配置里选中它并重启终端。注意，VS Code、Windows Terminal 等终端必须在各自的配置文件里指定字体，仅在系统中安装是不够的。
 
 你可以随时在 `/open-tui` 的 **外观 → 图标** 中切换模式（`auto`、`nerd`、`unicode`、`ascii`）。默认的 `auto` 模式只根据终端环境判断，不会检测本机实际安装了什么字体——如果图标变成方框，切到 `unicode` 即可；如果终端（包括 SSH 客户端）已经配好 Nerd Font，可以直接强制选 `nerd`。
 
-自动识别规则和 Kitty 图标间距调整详见[图标检测与间距](./docs/configuration.md#图标)。
+图标风格可独立切换，默认使用「经典」。「极简」在 Nerd 模式下使用 Octicons，在 Unicode 和 ASCII 模式下减少装饰符号。切换时可在设置窗口预览效果。自动识别规则和 Kitty 图标间距调整详见[图标检测与间距](./docs/configuration.md#图标)。
 
 ## 配置方式
 
@@ -65,7 +69,7 @@ pi -e npm:pi-open-tui
 | 复制按钮（全屏） | 常规 → 消息与工具 | 开启（仅全屏模式） |
 | 工具显示样式 | 常规 → 消息与工具 | 原生 |
 | 底栏嵌入边框 | 常规 → 底栏 | 关闭 |
-| 图标与光标样式 | 外观 | 自动图标、方块光标 |
+| 主题、图标与光标 | 外观 | 当前主题、自动图标 + 经典、方块光标 |
 | 补全位置 | 外观 → 输入框 | 下方（默认） |
 | 底栏字段与运行统计 | 底栏 / 运行统计 | 支持逐项开关 |
 

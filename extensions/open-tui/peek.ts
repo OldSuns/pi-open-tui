@@ -231,7 +231,7 @@ export function buildPeekLabel(
 	theme?: Theme,
 ): string {
 	const w = Math.max(1, Math.floor(width));
-	const prefix = `${glyphs.thinking} think`;
+	const prefix = glyphs.thinking ? `${glyphs.thinking} think` : "think";
 	const count = normalizePeekLineCount(lineCount);
 	const fit = (line: string): string => truncateToWidth(line, w, "…");
 	switch (state.phase) {

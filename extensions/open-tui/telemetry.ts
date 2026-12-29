@@ -10,7 +10,7 @@ import type {
 	Theme,
 } from "@earendil-works/pi-coding-agent";
 import type { IconMode, TelemetryConfig } from "./config.ts";
-import { resolveGlyphs } from "./icons.ts";
+import { iconPrefix, resolveGlyphs, type IconStyle } from "./icons.ts";
 import { finiteOrZero, fmtTokens, formatDuration, formatInputBreakdown } from "./utils.ts";
 
 const STALL_THRESHOLD_MS = 1000;
@@ -328,15 +328,16 @@ export function formatTurnTelemetry(
 	theme: Theme,
 	config: TelemetryConfig,
 	iconMode: IconMode,
+	iconStyle: IconStyle = "classic",
 ): string {
-	const glyphs = resolveGlyphs(iconMode);
+	const glyphs = resolveGlyphs(iconMode, iconStyle);
 	const parts: string[] = [];
 	if (config.tps) {
 		const value = telemetry.tps === null ? "—" : `${telemetry.tps.toFixed(1)} tok/s`;
-		parts.push(theme.fg(telemetry.tps === null ? "muted" : "accent", `${glyphs.speed} TPS ${value}`));
+		parts.push(theme.fg(telemetry.tps === null ? "muted" : "accent", `${iconPrefix(glyphs.speed)}TPS ${value}`));
 	}
 	if (config.ttft) {
-		parts.push(theme.fg("text", `${glyphs.latency} TTFT ${formatTurnDuration(telemetry.ttftMs)}`));
+		parts.push(theme.fg("text", `${iconPrefix(glyphs.latency)}TTFT ${formatTurnDuration(telemetry.ttftMs)}`));
 	}
 	if (config.duration) {
 		parts.push(theme.fg("success", `${glyphs.done} ${formatTurnDuration(telemetry.totalMs)}`));
@@ -349,7 +350,7 @@ export function formatTurnTelemetry(
 		parts.push(theme.fg("warning", `${glyphs.stall} stall ${telemetry.stallCount}x / ${formatTurnDuration(telemetry.stallMs)}`));
 	}
 	if (config.cost && telemetry.rateUsdPerMTokens !== null) {
-		parts.push(theme.fg("warning", `${glyphs.cost} $${telemetry.rateUsdPerMTokens.toFixed(2)}/M`));
+		parts.push(theme.fg("warning", `$${telemetry.rateUsdPerMTokens.toFixed(2)}/M`));
 	}
 	return parts.join(` ${theme.fg("dim", "|")} `);
 }
