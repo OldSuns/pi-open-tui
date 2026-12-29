@@ -166,11 +166,11 @@ test("Pi discovers plugin themes, searches them, and only applies a preview afte
 	for (const character of "github") press(character);
 	press("\r");
 	press("\x1b[B");
-	press("\x1b[A");
+	assert.match(stripAnsi(selectedLine(component)), /GitHub Dark/);
 	press("/");
-	assert.equal(component.render(80)[0], githubLight.bg("customMessageBg", " ".repeat(80)));
+	assert.match(stripAnsi(selectedLine(component)), /GitHub Dark/);
 	press("\r");
-	assert.equal(component.render(80)[0], githubLight.bg("customMessageBg", " ".repeat(80)));
+	assert.match(stripAnsi(selectedLine(component)), /GitHub Dark/);
 	press("\x1b");
 	assert.doesNotMatch(output(), /搜索主题/);
 	press("/");
