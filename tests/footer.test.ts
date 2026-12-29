@@ -608,7 +608,7 @@ test("ASCII footer renders icons as semantic labels", () => {
 	const output = component.render(160).join("\n");
 	for (const expected of [
 		"@", "* main", "!2", "node 24.6.0", "o working", "#", "M", "~ high",
-		"↑ 32k (U 27k + R 5.0k)", "↓ 12", "c 15.6%", "$ $0.010", "& goal active",
+		"↑ 32k (U 27k + R 5.0k)", "↓ 12", "c 15.6%", "$0.01000000", "& goal active",
 	]) assert.ok(output.includes(expected), `missing ${expected}\n${output}`);
 	assert.equal(extensionStatusReads, 1);
 
@@ -619,6 +619,18 @@ test("ASCII footer renders icons as semantic labels", () => {
 		assert.doesNotMatch(handle.renderInline(160)!.bottom.left, /goal active/);
 	}
 	assert.equal(extensionStatusReads, 1);
+});
+
+test("footer cost keeps sub-cent precision without a currency glyph", (t) => {
+	const tinyEntry = {
+		id: "tiny", type: "message",
+		message: { role: "assistant", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.000176767 } } },
+	};
+	const { component, handle } = footerFixture({ entries: [tinyEntry] });
+	t.after(() => handle.cleanup());
+	const output = stripAnsi(component.render(160).join("\n"));
+	assert.match(output, /\$0\.00017677(?!\d)/);
+	assert.doesNotMatch(output, /\$ \$/);
 });
 
 test("host and session labels follow visibility, glyph and spacing settings", () => {
