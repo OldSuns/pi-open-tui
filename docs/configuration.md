@@ -118,9 +118,9 @@ Live streaming speed in the footer is controlled separately by `footerSegments.l
 
 ### Pi themes
 
-Open TUI follows the active Pi theme. **Appearance → Global theme** marks the current theme with ✓ and groups the remaining choices under **Plugin themes** and **Other themes**. Each row shows accent, success, warning, error and thinking colors. ↑/↓ previews the selected theme across the dialog. Enter or a click opens confirmation, which defaults to **Cancel**. Esc goes back without saving. **Apply theme** saves a single global theme in Pi, replacing any light/dark pair even if the selected theme is already visible. Configure automatic switching in Pi’s `/settings`. There is no theme override in `open-tui.json`.
+Open TUI follows the active Pi theme. **Appearance → Global theme** marks the current theme with ✓ and groups the remaining choices under **Plugin themes** and **Other themes**. Each row shows accent, success, warning, error and thinking colors. ↑/↓ previews the selected theme across the dialog. Enter or a click opens confirmation, which defaults to **Cancel**. Esc goes back without saving. **Apply theme** saves a single global theme in Pi, replacing any light/dark pair even if the selected theme is already visible. There is no theme override in `open-tui.json`.
 
-The package registers six themes with names starting with `open-tui-`, such as `open-tui-catppuccin-mocha`. Match your terminal background to the selected theme. If trying the package with `pi -e`, switch back to a permanently installed theme before removing the package.
+The package registers eleven themes with names starting with `open-tui-`, including `open-tui-catppuccin-mocha`, `open-tui-github-dark`, and `open-tui-one-dark`. Match your terminal background to the selected theme. If trying the package with `pi -e`, switch back to a permanently installed theme before removing the package.
 
 ### Icons
 
@@ -253,9 +253,9 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 
 ### Pi 主题
 
-Open TUI 默认跟随 Pi。**外观 → 全局主题**用 ✓ 标记当前主题，其他选项分为「插件主题」和「其他主题」。每行色块依次表示强调色、成功色、警告色、错误色和思考色。用 ↑/↓ 预览整个窗口的配色，按 Enter 或点击主题进入确认，确认页默认选中「取消」，Esc 返回且不保存。确认「应用主题」后，Pi 会全局保存单个主题，即使选择的是当前显示的主题，也会替换原有的深浅色配对。自动配对可在 Pi 的 `/settings` 中设置。`open-tui.json` 不单独保存主题。
+Open TUI 默认跟随 Pi。**外观 → 全局主题**用 ✓ 标记当前主题，其他选项分为「插件主题」和「其他主题」。每行色块依次表示强调色、成功色、警告色、错误色和思考色。用 ↑/↓ 预览整个窗口的配色，按 Enter 或点击主题进入确认，确认页默认选中「取消」，Esc 返回且不保存。确认「应用主题」后，Pi 会全局保存单个主题，即使选择的是当前显示的主题，也会替换原有的深浅色配对。`open-tui.json` 不单独保存主题。
 
-扩展包注册了六套名称以 `open-tui-` 开头的主题，例如 `open-tui-catppuccin-mocha`。建议选择与终端背景深浅匹配的主题。通过 `pi -e` 临时试用时，退出前请切回常驻主题。
+扩展包注册了十一套名称以 `open-tui-` 开头的主题，包括 `open-tui-catppuccin-mocha`、`open-tui-github-dark` 和 `open-tui-one-dark`。建议选择与终端背景深浅匹配的主题。通过 `pi -e` 临时试用时，退出前请切回常驻主题。
 
 ### 图标
 
