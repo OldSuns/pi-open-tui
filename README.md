@@ -41,7 +41,7 @@ pi -e npm:pi-open-tui
 
 ### Themes
 
-Open **Appearance → Global theme** in `/open-tui`. Plugin themes include Catppuccin Mocha, Catppuccin Latte, Tokyo Night, Nord, Gruvbox Dark, Dracula, Rosé Pine, Rosé Pine Moon, Rosé Pine Dawn, Kanagawa Wave, Everforest Dark, Solarized Light, GitHub Light and One Dark. Choose **Search themes** or press `/` to filter the list by name. You can also choose any other installed Pi theme. Use ↑/↓ to preview the whole dialog, Enter to review your choice and Esc to go back. The confirmation defaults to **Cancel**. **Confirming applies the theme across Pi and replaces any automatic light/dark pair.** Use Pi’s `/settings` to configure a pair.
+Open **Appearance → Global theme** in `/open-tui`. Plugin themes include Catppuccin Mocha, Catppuccin Latte, Tokyo Night, Nord, Gruvbox Dark, Dracula, Rosé Pine Moon, Everforest Dark, GitHub Light, GitHub Dark and One Dark. Press `/` to open the search box and filter the list by name. The results stay visible while you type. Press Enter to browse the filtered list, then use ↑/↓ and Enter to preview a theme. An empty search exits search mode automatically. You can also choose any other installed Pi theme. Esc restores the full list or closes the picker. The confirmation defaults to **Cancel**. **Confirming applies the theme across Pi and replaces any automatic light/dark pair.**
 
 ### Fonts and icons
 

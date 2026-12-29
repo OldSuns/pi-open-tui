@@ -134,13 +134,12 @@ test("Pi discovers plugin themes, searches them, and only applies a preview afte
 	assert.deepEqual(diagnostics, []);
 	assert.deepEqual(themes.map((item) => item.name).sort(), [
 		"open-tui-catppuccin-latte", "open-tui-catppuccin-mocha", "open-tui-dracula",
-		"open-tui-everforest-dark", "open-tui-github-light", "open-tui-gruvbox-dark",
-		"open-tui-kanagawa-wave", "open-tui-nord", "open-tui-one-dark",
-		"open-tui-rose-pine", "open-tui-rose-pine-dawn", "open-tui-rose-pine-moon",
-		"open-tui-solarized-light", "open-tui-tokyo-night",
+		"open-tui-everforest-dark", "open-tui-github-dark", "open-tui-github-light",
+		"open-tui-gruvbox-dark", "open-tui-nord", "open-tui-one-dark", "open-tui-rose-pine-moon",
+		"open-tui-tokyo-night",
 	]);
 	assert.deepEqual(themes.filter((item) => item.appearance === "light").map((item) => item.name).sort(), [
-		"open-tui-catppuccin-latte", "open-tui-github-light", "open-tui-rose-pine-dawn", "open-tui-solarized-light",
+		"open-tui-catppuccin-latte", "open-tui-github-light",
 	]);
 	setRegisteredThemes(themes);
 	initTheme("dark");
@@ -149,6 +148,7 @@ test("Pi discovers plugin themes, searches them, and only applies a preview afte
 	const output = () => stripAnsi(component.render(80).join("\n"));
 	press("\t");
 	assert.match(output(), /全局主题.*图标风格.*补全位置.*预览.*project/s);
+	assert.doesNotMatch(output(), /搜索主题/);
 	const sample = component.render(80).find((line) => line.includes("project"))!;
 	assert.equal(sample.indexOf("\x1b[49m"), sample.length - 5);
 	press("\r");
@@ -156,14 +156,30 @@ test("Pi discovers plugin themes, searches them, and only applies a preview afte
 	assert.doesNotMatch(output(), /跟随 Pi|深浅色配对/);
 	assert.match(stripAnsi(component.render(26).join("\n")), /Catppuccin Mocha.*Catppuccin Latte/s);
 	press("/");
-	for (const character of "github") press(character);
-	press("\r");
+	for (const character of "github light") press(character);
 	assert.match(output(), /搜索主题.*GitHub Light/s);
 	assert.doesNotMatch(output(), /Catppuccin Mocha.*Catppuccin Latte/s);
+	press("\x1b");
+	assert.doesNotMatch(output(), /搜索主题/);
+	press("/");
+	for (const character of "github light") press(character);
+	press("\x7f", "github light".length);
+	assert.doesNotMatch(output(), /搜索主题/);
+	press("/");
+	for (const character of "github light") press(character);
+	press("\r");
+	press("\x1b[B");
+	press("\r");
+	assert.match(output(), /应用主题.*GitHub Light/s);
+	press("/");
+	press("x");
+	press("\x1b");
+	assert.match(output(), /搜索主题.*GitHub Light/s);
 	press("/");
 	for (const character of "zzzz") press(character);
 	press("\r");
 	assert.match(output(), /没有匹配的主题/s);
+	press("\x1b");
 	press("\x1b");
 	press("\r");
 	assert.match(output(), /Catppuccin Mocha.*Catppuccin Latte/s);

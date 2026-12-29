@@ -1,12 +1,12 @@
 {
 	"$schema": "https://pi.dev/schemas/theme.schema.json",
-	"name": "open-tui-kanagawa-wave",
+	"name": "open-tui-github-dark",
 	"appearance": "dark",
 	"vars": {
-		"base": "#1f1f28", "text": "#dcd7ba", "primary": "#7e9cd8", "teal": "#7aa89f",
-		"green": "#98bb6c", "gold": "#e6c384", "muted": "#938aa9", "purple": "#957fb8",
-		"red": "#c34043", "dim": "#727169", "surface": "#2a2a37", "highlight": "#363646",
-		"positive": "#293b35", "negative": "#432d32", "match": "#4a3c33"
+		"base": "#0d1117", "text": "#e6edf3", "primary": "#58a6ff", "teal": "#39c5cf",
+		"green": "#3fb950", "gold": "#d29922", "muted": "#8b949e", "purple": "#bc8cff",
+		"red": "#f85149", "dim": "#6e7681", "surface": "#161b22", "highlight": "#1f3b63",
+		"positive": "#193b2a", "negative": "#4b2226", "match": "#4a3b1d"
 	},
 	"colors": {
 		"accent": "primary", "border": "primary", "borderAccent": "purple", "borderMuted": "dim", "success": "green", "error": "red", "warning": "gold", "muted": "muted", "dim": "dim", "text": "text", "thinkingText": "muted", "selectedBg": "highlight", "scrollbarTrack": "highlight", "scrollbarThumb": "muted", "searchMatchBg": "match", "searchMatchText": "text", "userMessageBg": "highlight", "userMessageText": "text", "customMessageBg": "surface", "customMessageText": "text", "customMessageLabel": "primary", "toolPendingBg": "surface", "toolSuccessBg": "positive", "toolErrorBg": "negative", "toolTitle": "text", "toolOutput": "muted", "mdHeading": "primary", "mdLink": "teal", "mdLinkUrl": "muted", "mdCode": "purple", "mdCodeBlock": "green", "mdCodeBlockBorder": "dim", "mdQuote": "muted", "mdQuoteBorder": "teal", "mdHr": "dim", "mdListBullet": "purple", "toolDiffAdded": "green", "toolDiffRemoved": "red", "toolDiffContext": "muted", "syntaxComment": "muted", "syntaxKeyword": "purple", "syntaxFunction": "primary", "syntaxVariable": "text", "syntaxString": "green", "syntaxNumber": "gold", "syntaxType": "teal", "syntaxOperator": "teal", "syntaxPunctuation": "muted", "thinkingOff": "dim", "thinkingMinimal": "muted", "thinkingLow": "teal", "thinkingMedium": "primary", "thinkingHigh": "purple", "thinkingXhigh": "gold", "thinkingMax": "red", "bashMode": "green"

@@ -115,11 +115,12 @@ const COPY = {
 		themeTitle: "Select global theme",
 		searchThemes: "Search themes",
 		searchPlaceholder: "Type a theme name and press Enter",
+		searchHint: "Type to filter · Enter browse · Esc back",
 		noThemes: "No matching themes",
 		currentTheme: "Current theme",
 		pluginThemes: "Plugin themes",
 		otherThemes: "Other themes",
-		themeHint: "↑/↓ Preview · Enter Select · Esc Back",
+		themeHint: "↑/↓ Preview · Enter Select · / Search · Esc Back",
 		themeWarning: "This changes Pi globally and replaces any light/dark pair.",
 		shortWarning: "Replaces light/dark pair",
 		apply: "Apply theme",
@@ -199,11 +200,12 @@ const COPY = {
 		themeTitle: "选择全局主题",
 		searchThemes: "搜索主题",
 		searchPlaceholder: "输入主题名称后按 Enter",
+		searchHint: "输入筛选 · Enter 浏览结果 · Esc 返回",
 		noThemes: "没有匹配的主题",
 		currentTheme: "当前主题",
 		pluginThemes: "插件主题",
 		otherThemes: "其他主题",
-		themeHint: "↑/↓ 预览 · Enter 选择 · Esc 返回",
+		themeHint: "↑/↓ 预览 · Enter 选择 · / 搜索 · Esc 返回",
 		themeWarning: "将更改 Pi 全局主题，并替换已有的深浅色配对。",
 		shortWarning: "替换深浅色配对",
 		apply: "应用主题",
@@ -529,19 +531,14 @@ function appearanceSample(theme: Theme, config: OpenTuiConfig, width: number): s
 const PLUGIN_THEMES = [
 	"open-tui-catppuccin-mocha", "open-tui-catppuccin-latte", "open-tui-tokyo-night",
 	"open-tui-nord", "open-tui-gruvbox-dark", "open-tui-dracula",
-	"open-tui-rose-pine", "open-tui-rose-pine-moon", "open-tui-rose-pine-dawn",
-	"open-tui-kanagawa-wave", "open-tui-everforest-dark", "open-tui-solarized-light",
-	"open-tui-github-light", "open-tui-one-dark",
+	"open-tui-rose-pine-moon", "open-tui-everforest-dark", "open-tui-github-light",
+	"open-tui-github-dark", "open-tui-one-dark",
 ];
-
-const SEARCH_THEME_ID = "__open_tui_search_themes__";
-const NO_MATCH_THEME_ID = "__open_tui_no_matching_theme__";
 
 function themeChoices(ui: ExtensionContext["ui"], current: string | undefined, copy: SettingsCopy, query = "") {
 	const themes = new Map<string, Theme>();
 	const active: SettingItem[] = [], plugins: SettingItem[] = [], other: SettingItem[] = [];
 	const normalizedQuery = query.trim().toLocaleLowerCase();
-	let matchedThemeCount = 0;
 	for (const { name } of ui.getAllThemes()) {
 		// SelectList falls back to the raw value when the display label is empty.
 		if (!name.trim() || sanitizeTerminalText(name) !== name) continue;
@@ -549,17 +546,13 @@ function themeChoices(ui: ExtensionContext["ui"], current: string | undefined, c
 		if (!theme) continue;
 		themes.set(name, theme);
 		if (normalizedQuery && !themeLabel(name).toLocaleLowerCase().includes(normalizedQuery)) continue;
-		matchedThemeCount++;
 		const swatch = (["accent", "success", "warning", "error", "thinkingHigh"] as const)
 			.map((token) => theme.fg(token, "■")).join(" ");
 		const items = name === current ? active : PLUGIN_THEMES.includes(name) ? plugins : other;
 		items.push({ id: name, label: themeLabel(name), currentValue: "", swatch: name === current ? "✓" : swatch });
 	}
 	plugins.sort((a, b) => PLUGIN_THEMES.indexOf(a.id) - PLUGIN_THEMES.indexOf(b.id));
-	const searchItems: SettingItem[] = [{ id: SEARCH_THEME_ID, label: query ? `${copy.searchThemes}: ${query}` : copy.searchThemes, currentValue: "" }];
-	if (normalizedQuery && matchedThemeCount === 0) searchItems.push({ id: NO_MATCH_THEME_ID, label: copy.noThemes, currentValue: "" });
 	const groups = [
-		{ label: copy.searchThemes, items: searchItems },
 		{ label: copy.currentTheme, items: active },
 		{ label: copy.pluginThemes, items: plugins },
 		{ label: copy.otherThemes, items: other },
@@ -580,6 +573,7 @@ interface SettingsUiHandle {
 class SettingsUi implements SettingsUiHandle {
 	private picker?: ReturnType<typeof themeChoices>;
 	private themeSearch?: Input;
+	private themeSearchFocused = false;
 	private readonly ui: ExtensionContext["ui"];
 	private tab: Tab = "features";
 	private config: OpenTuiConfig;
@@ -620,18 +614,40 @@ class SettingsUi implements SettingsUiHandle {
 		if (!this.picker) return;
 		const copy = COPY[this.config.settingsLanguage];
 		this.picker.searching = true;
+		this.themeSearchFocused = true;
 		this.themeSearch = new Input({ prompt: "  ", placeholder: copy.searchPlaceholder, placeholderStyle: (text) => this.theme.fg("dim", text) });
 		this.themeSearch.setValue(this.picker.query);
 		this.themeSearch.onSubmit = (value) => {
-			this.picker = themeChoices(this.ui, this.theme.name, copy, value);
-			this.rebuild();
+			this.themeSearchFocused = false;
+			this.refreshThemeSearch(value);
 		};
 		this.themeSearch.onEscape = () => {
-			if (!this.picker) return;
-			this.picker.searching = false;
-			this.themeSearch = undefined;
-			this.rebuild();
+			this.exitThemeSearch();
 		};
+		this.rebuild();
+	}
+
+	private refreshThemeSearch(query: string): void {
+		if (!this.picker) return;
+		if (!query.trim()) {
+			this.exitThemeSearch();
+			return;
+		}
+		const copy = COPY[this.config.settingsLanguage];
+		const next = themeChoices(this.ui, this.theme.name, copy, query);
+		if (!next) return;
+		next.searching = true;
+		this.picker = next;
+		this.rebuild();
+	}
+
+	private exitThemeSearch(): void {
+		if (!this.picker) return;
+		this.picker.searching = false;
+		this.picker.query = "";
+		this.themeSearch = undefined;
+		this.themeSearchFocused = false;
+		this.picker = themeChoices(this.ui, this.theme.name, COPY[this.config.settingsLanguage], "") ?? this.picker;
 		this.rebuild();
 	}
 
@@ -666,6 +682,7 @@ class SettingsUi implements SettingsUiHandle {
 		}
 		this.picker = undefined;
 		this.themeSearch = undefined;
+		this.themeSearchFocused = false;
 		this.rebuild();
 	}
 
@@ -682,11 +699,27 @@ class SettingsUi implements SettingsUiHandle {
 
 	private renderPicker(copy: SettingsCopy, width: number, rows: number): void {
 		const picker = this.picker!;
-		if (picker.searching && this.themeSearch) {
+		if (picker.searching && this.themeSearch && !picker.confirmation) {
 			const theme = this.previewTheme();
 			this.container.addChild(new Text(theme.bold(theme.fg("accent", copy.searchThemes)), 1, 0));
-			this.container.addChild(new Text(theme.fg("dim", copy.themeHint), 1, 0));
+			this.container.addChild(new Text(theme.fg("dim", this.themeSearchFocused ? copy.searchHint : copy.themeHint), 1, 0));
 			this.container.addChild(new Text(this.themeSearch.render(Math.max(1, width - 2)).join("\n"), 1, 0));
+			const groups = picker.groups;
+			if (picker.query && !groups.some((group) => group.items.length)) {
+				this.container.addChild(new Text(theme.fg("warning", copy.noThemes), 1, 0));
+			}
+			const available = rows - this.container.render(width).length;
+			this.selectList = new SectionedSettingsList(buildItems(groups), available, width, theme);
+			this.selectList.selectItem(picker.selected);
+			const preview = (item: SelectItem, confirm: boolean) => {
+				picker.selected = item.value;
+				picker.confirmation = confirm ? "cancel" : "";
+				this.rebuild();
+			};
+			this.selectList.onSelectionChange = (item) => preview(item, false);
+			this.selectList.onSelect = (item) => preview(item, true);
+			this.selectList.onCancel = () => this.finishTheme();
+			this.container.addChild(this.selectList);
 			return;
 		}
 		const theme = this.previewTheme();
@@ -717,11 +750,6 @@ class SettingsUi implements SettingsUiHandle {
 			this.selectList.selectItem(picker.selected);
 			// Pi's global theme and light/dark tracking stay untouched until confirmation.
 			const preview = (item: SelectItem, confirm: boolean) => {
-				if (item.value === SEARCH_THEME_ID) {
-					this.beginThemeSearch();
-					return;
-				}
-				if (item.value === NO_MATCH_THEME_ID) return;
 				picker.selected = item.value;
 				picker.confirmation = confirm ? "cancel" : "";
 				this.rebuild();
@@ -777,13 +805,25 @@ class SettingsUi implements SettingsUiHandle {
 
 	handleInput(data: string): void {
 		if (this.picker) {
-			if (this.picker.searching && this.themeSearch) {
-				this.themeSearch.handleInput(data);
+			if (this.picker.searching && this.themeSearch && this.themeSearchFocused) {
+				const search = this.themeSearch;
+				const before = search.getValue();
+				search.handleInput(data);
+				if (this.themeSearch !== search) {
+					this.invalidate();
+					return;
+				}
+				const after = search.getValue();
+				if (after !== before) this.refreshThemeSearch(after);
 				this.invalidate();
 				return;
 			}
-			if (matchesKey(data, Key.escape) || matchesKey(data, "q")) this.finishTheme();
-			else if (data === "/") this.beginThemeSearch();
+			if (matchesKey(data, Key.escape) || matchesKey(data, "q")) {
+				if (this.picker.confirmation) this.finishTheme();
+				else if (this.picker.searching) this.exitThemeSearch();
+				else this.finishTheme();
+			}
+			else if (data === "/" && !this.picker.confirmation) this.beginThemeSearch();
 			else this.selectList.handleInput(data);
 			this.invalidate();
 			return;

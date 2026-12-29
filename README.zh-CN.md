@@ -41,7 +41,7 @@ pi -e npm:pi-open-tui
 
 ### 配色主题
 
-在 `/open-tui` 的**外观 → 全局主题**中，「插件主题」提供 Catppuccin Mocha、Catppuccin Latte、Tokyo Night、Nord、Gruvbox Dark、Dracula、Rosé Pine、Rosé Pine Moon、Rosé Pine Dawn、Kanagawa Wave、Everforest Dark、Solarized Light、GitHub Light 和 One Dark。选择「搜索主题」或按 `/` 可按名称筛选，也可以选择其他已安装的 Pi 主题。用 ↑/↓ 预览整个窗口的配色，Enter 进入确认，Esc 返回。确认页默认选中「取消」。**确认应用后会更改整个 Pi 的配色，并替换原有的深浅色自动配对。** 深浅色配对可在 Pi 的 `/settings` 中设置。
+在 `/open-tui` 的**外观 → 全局主题**中，「插件主题」提供 Catppuccin Mocha、Catppuccin Latte、Tokyo Night、Nord、Gruvbox Dark、Dracula、Rosé Pine Moon、Everforest Dark、GitHub Light、GitHub Dark 和 One Dark。按 `/` 打开搜索框并按名称筛选，输入时会保留结果列表。按 Enter 浏览筛选结果，再用 ↑/↓ 和 Enter 预览主题。搜索框清空后会自动退出搜索模式。也可以选择其他已安装的 Pi 主题。Esc 会恢复完整列表，再按一次可关闭选择器。确认页默认选中「取消」。**确认应用后会更改整个 Pi 的配色，并替换原有的深浅色自动配对。**
 
 ### 字体与图标
 
