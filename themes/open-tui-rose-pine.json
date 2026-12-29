@@ -1,0 +1,22 @@
+{
+	"$schema": "https://pi.dev/schemas/theme.schema.json",
+	"name": "open-tui-rose-pine",
+	"appearance": "dark",
+	"vars": {
+		"base": "#191724", "text": "#e0def4", "primary": "#c4a7e7", "teal": "#9ccfd8",
+		"green": "#9ccfd8", "gold": "#f6c177", "muted": "#908caa", "purple": "#c4a7e7",
+		"red": "#eb6f92", "dim": "#6e6a86", "surface": "#1f1d2e", "highlight": "#26233a",
+		"positive": "#20343a", "negative": "#3a2430", "match": "#3b3345"
+	},
+	"colors": {
+		"accent": "primary", "border": "primary", "borderAccent": "purple", "borderMuted": "dim",
+		"success": "green", "error": "red", "warning": "gold", "muted": "muted", "dim": "dim", "text": "text", "thinkingText": "muted",
+		"selectedBg": "highlight", "scrollbarTrack": "highlight", "scrollbarThumb": "muted", "searchMatchBg": "match", "searchMatchText": "text",
+		"userMessageBg": "highlight", "userMessageText": "text", "customMessageBg": "surface", "customMessageText": "text", "customMessageLabel": "primary",
+		"toolPendingBg": "surface", "toolSuccessBg": "positive", "toolErrorBg": "negative", "toolTitle": "text", "toolOutput": "muted",
+		"mdHeading": "primary", "mdLink": "teal", "mdLinkUrl": "muted", "mdCode": "purple", "mdCodeBlock": "green", "mdCodeBlockBorder": "dim", "mdQuote": "muted", "mdQuoteBorder": "teal", "mdHr": "dim", "mdListBullet": "purple",
+		"toolDiffAdded": "green", "toolDiffRemoved": "red", "toolDiffContext": "muted", "syntaxComment": "muted", "syntaxKeyword": "purple", "syntaxFunction": "primary", "syntaxVariable": "text", "syntaxString": "green", "syntaxNumber": "gold", "syntaxType": "teal", "syntaxOperator": "teal", "syntaxPunctuation": "muted",
+		"thinkingOff": "dim", "thinkingMinimal": "muted", "thinkingLow": "teal", "thinkingMedium": "primary", "thinkingHigh": "purple", "thinkingXhigh": "gold", "thinkingMax": "red", "bashMode": "green"
+	},
+	"export": { "pageBg": "base", "cardBg": "surface", "infoBg": "match" }
+}

@@ -123,7 +123,7 @@ test("keyboard toggles retain selection across tabs and update only the intended
 	}
 });
 
-test("Pi discovers six plugin themes and only applies a preview after confirmation", async (t) => {
+test("Pi discovers plugin themes, searches them, and only applies a preview after confirmation", async (t) => {
 	const { agentDir } = agentDirectory(t);
 	const loader = new DefaultResourceLoader({
 		cwd: agentDir, agentDir, additionalExtensionPaths: [process.cwd()],
@@ -134,9 +134,14 @@ test("Pi discovers six plugin themes and only applies a preview after confirmati
 	assert.deepEqual(diagnostics, []);
 	assert.deepEqual(themes.map((item) => item.name).sort(), [
 		"open-tui-catppuccin-latte", "open-tui-catppuccin-mocha", "open-tui-dracula",
-		"open-tui-gruvbox-dark", "open-tui-nord", "open-tui-tokyo-night",
+		"open-tui-everforest-dark", "open-tui-github-light", "open-tui-gruvbox-dark",
+		"open-tui-kanagawa-wave", "open-tui-nord", "open-tui-one-dark",
+		"open-tui-rose-pine", "open-tui-rose-pine-dawn", "open-tui-rose-pine-moon",
+		"open-tui-solarized-light", "open-tui-tokyo-night",
 	]);
-	assert.deepEqual(themes.filter((item) => item.appearance === "light").map((item) => item.name), ["open-tui-catppuccin-latte"]);
+	assert.deepEqual(themes.filter((item) => item.appearance === "light").map((item) => item.name).sort(), [
+		"open-tui-catppuccin-latte", "open-tui-github-light", "open-tui-rose-pine-dawn", "open-tui-solarized-light",
+	]);
 	setRegisteredThemes(themes);
 	initTheme("dark");
 	t.after(() => { setRegisteredThemes([]); initTheme("dark"); });
@@ -147,9 +152,21 @@ test("Pi discovers six plugin themes and only applies a preview after confirmati
 	const sample = component.render(80).find((line) => line.includes("project"))!;
 	assert.equal(sample.indexOf("\x1b[49m"), sample.length - 5);
 	press("\r");
-	assert.match(output(), /当前主题.*Dark +✓.*插件主题.*Catppuccin Mocha +■ ■ ■ ■ ■.*其他主题/s);
+	assert.match(output(), /当前主题.*Dark.*插件主题.*Catppuccin Mocha +■ ■ ■ ■ ■/s);
 	assert.doesNotMatch(output(), /跟随 Pi|深浅色配对/);
 	assert.match(stripAnsi(component.render(26).join("\n")), /Catppuccin Mocha.*Catppuccin Latte/s);
+	press("/");
+	for (const character of "github") press(character);
+	press("\r");
+	assert.match(output(), /搜索主题.*GitHub Light/s);
+	assert.doesNotMatch(output(), /Catppuccin Mocha.*Catppuccin Latte/s);
+	press("/");
+	for (const character of "zzzz") press(character);
+	press("\r");
+	assert.match(output(), /没有匹配的主题/s);
+	press("\x1b");
+	press("\r");
+	assert.match(output(), /Catppuccin Mocha.*Catppuccin Latte/s);
 	const latteRow = component.render(80).findIndex((line) => line.includes("Catppuccin Latte"));
 	assert.ok(latteRow > 0);
 	for (const type of ["press", "click"] as const) {
