@@ -608,7 +608,7 @@ test("ASCII footer renders icons as semantic labels", () => {
 	const output = component.render(160).join("\n");
 	for (const expected of [
 		"@", "* main", "!2", "node 24.6.0", "o working", "#", "M", "~ high",
-		"↑ 32k (U 27k + R 5.0k)", "↓ 12", "CH 15.6%", "$0.010", "& goal active",
+		"↑ 32k (U 27k + R 5.0k)", "↓ 12", "CH 15.6%", "$0.0100", "& goal active",
 	]) assert.ok(output.includes(expected), `missing ${expected}\n${output}`);
 	assert.equal(extensionStatusReads, 1);
 
@@ -660,6 +660,43 @@ test("icon styles refresh both layouts and fit branch delimiters and cache marke
 	fixture.state.git = { ...emptyGitStatus(), commit: { detached: true, oid: "abcdef123", tag: null } };
 	for (const row of topRows(fixture, 6)) assert.equal(row, "(HEAD)");
 	for (const row of topRows(fixture, 5)) assert.equal(row, "");
+});
+
+test("plain and inline footers distinguish tiny costs from zero and keep amounts intact", (t) => {
+	for (const [total, amount] of [
+		[0, "$0.0000"],
+		[0.000017677, "<$0.0001"],
+		[0.00005, "$0.0001"],
+		[0.000176767, "$0.0002"],
+	] as const) {
+		const entry = structuredClone(usageEntry);
+		entry.message.usage.cost.total = total;
+		const { component, handle, config } = footerFixture({ entries: [entry] });
+		t.after(() => handle.cleanup());
+		for (const width of [amount.length - 1, amount.length, 16, 48, 49, 160]) {
+			const { left, right } = handle.renderInline(width)!.bottom;
+			for (const row of [component.render(width)[1]!, [left, right].filter(Boolean).join(" ")]) {
+				assert.ok(visibleWidth(row) <= width);
+				const text = stripAnsi(row).trimEnd();
+				if (width < amount.length) assert.doesNotMatch(text, /[<$]/);
+				else assert.equal(text.slice(text.search(/[<$]/)), amount);
+			}
+		}
+		config.footerSegments.cost = false;
+		assert.doesNotMatch(component.render(48)[1]!, /[<$]/);
+	}
+});
+
+test("a contributed footer row drops the whole cost before truncating tokens", (t) => {
+	const { component, handle, config } = footerFixture({
+		entries: [usageEntry], statuses: () => new Map([["goal", "active"]]),
+	});
+	t.after(() => handle.cleanup());
+	config.footerSegments.extensionStatusesInMainRow = true;
+	for (const row of [component.render(32)[1]!, handle.renderInline(32)!.bottom.right]) {
+		assert.match(stripAnsi(row), /CH 15\.6%$/);
+		assert.doesNotMatch(row, /\$/);
+	}
 });
 
 test("host and session labels follow visibility, glyph and spacing settings", () => {
