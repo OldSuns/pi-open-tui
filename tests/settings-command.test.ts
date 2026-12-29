@@ -162,6 +162,16 @@ test("Pi discovers plugin themes, searches them, and only applies a preview afte
 	const githubLight = getThemeByName("open-tui-github-light")!;
 	assert.equal(component.render(80)[0], githubLight.bg("customMessageBg", " ".repeat(80)));
 	press("\x1b");
+	press("/");
+	for (const character of "github") press(character);
+	press("\r");
+	press("\x1b[B");
+	press("\x1b[A");
+	press("/");
+	assert.equal(component.render(80)[0], githubLight.bg("customMessageBg", " ".repeat(80)));
+	press("\r");
+	assert.equal(component.render(80)[0], githubLight.bg("customMessageBg", " ".repeat(80)));
+	press("\x1b");
 	assert.doesNotMatch(output(), /搜索主题/);
 	press("/");
 	for (const character of "github light") press(character);

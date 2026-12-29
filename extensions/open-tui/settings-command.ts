@@ -535,7 +535,13 @@ const PLUGIN_THEMES = [
 	"open-tui-github-dark", "open-tui-one-dark",
 ];
 
-function themeChoices(ui: ExtensionContext["ui"], current: string | undefined, copy: SettingsCopy, query = "") {
+function themeChoices(
+	ui: ExtensionContext["ui"],
+	current: string | undefined,
+	copy: SettingsCopy,
+	query = "",
+	preferred?: string,
+) {
 	const themes = new Map<string, Theme>();
 	const active: SettingItem[] = [], plugins: SettingItem[] = [], other: SettingItem[] = [];
 	const normalizedQuery = query.trim().toLocaleLowerCase();
@@ -558,7 +564,8 @@ function themeChoices(ui: ExtensionContext["ui"], current: string | undefined, c
 		{ label: copy.otherThemes, items: other },
 	].filter((group) => group.items.length);
 	const visibleItems = groups.flatMap((group) => group.items);
-	const selected = visibleItems.find((item) => item.id === current)?.id
+	const selected = visibleItems.find((item) => item.id === preferred)?.id
+		?? visibleItems.find((item) => item.id === current)?.id
 		?? visibleItems[0]?.id
 		?? (current && themes.has(current) ? current : themes.keys().next().value);
 	return selected ? { themes, groups, selected, confirmation: "", query, searching: false } : undefined;
@@ -635,7 +642,7 @@ class SettingsUi implements SettingsUiHandle {
 			return;
 		}
 		const copy = COPY[this.config.settingsLanguage];
-		const next = themeChoices(this.ui, this.theme.name, copy, query);
+		const next = themeChoices(this.ui, this.theme.name, copy, query, this.picker.selected);
 		if (!next) return;
 		next.searching = true;
 		this.picker = next;
