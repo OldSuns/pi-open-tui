@@ -58,7 +58,7 @@ Search and settings hide the popup without resizing the input. Pi keeps keyboard
 
 #### Session totals in the footer
 
-Footer totals aggregate assistant messages, tool-reported usage, standalone usage entries (such as cache warming), compaction, and branch summaries. Input tokens are split into uncached input (`U = input + cacheWrite`) and cache reads (`R = cacheRead`), e.g. `12k (U 2k + R 10k)`. Cost sums all recorded `usage.cost.total` values.
+Footer totals aggregate assistant messages, tool-reported usage, standalone usage entries (such as cache warming), compaction, and branch summaries. Input tokens are split into uncached input (`U = input + cacheWrite`) and cache reads (`R = cacheRead`), e.g. `12k (U 2k + R 10k)`. Cost sums all recorded `usage.cost.total` values. Positive totals that round to zero at four decimal places display as `<$0.0001`.
 
 The cache-hit percentage reflects only the **latest assistant response**: `cacheRead / (input + cacheRead + cacheWrite) × 100`. It is not a cumulative session average and is omitted if no cache usage has been reported or the latest response has no valid denominator.
 
@@ -199,7 +199,7 @@ Python 版本检测要求 `ctx.isProjectTrusted()` 返回 `true`：
 
 #### 底栏中的会话累计
 
-底栏总量汇总了助手回复、工具结果上报的用量、缓存预热等独立用量条目、压缩以及分支摘要。输入 Token 拆分为未缓存输入（`U = input + cacheWrite`）与缓存读取（`R = cacheRead`），例如 `12k (U 2k + R 10k)`；费用则是所有 `usage.cost.total` 之和。
+底栏总量汇总了助手回复、工具结果上报的用量、缓存预热等独立用量条目、压缩以及分支摘要。输入 Token 拆分为未缓存输入（`U = input + cacheWrite`）与缓存读取（`R = cacheRead`），例如 `12k (U 2k + R 10k)`；费用则是所有 `usage.cost.total` 之和。正数费用保留四位小数后若为零，底栏显示 `<$0.0001`。
 
 缓存命中率仅统计**最近一条助手回复**：`cacheRead / (input + cacheRead + cacheWrite) × 100`，而非会话累计均值。从未上报过缓存用量或最新回复缺少有效分母时，该项自动隐藏。
 

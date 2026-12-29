@@ -621,23 +621,29 @@ test("ASCII footer renders icons as semantic labels", () => {
 	assert.equal(extensionStatusReads, 1);
 });
 
-test("plain and inline footers keep the four-decimal cost intact on narrow rows", (t) => {
-	const entry = structuredClone(usageEntry);
-	entry.message.usage.cost.total = 0.000176767;
-	const { component, handle, config } = footerFixture({ entries: [entry] });
-	t.after(() => handle.cleanup());
-	const amount = "$0.0002";
-	for (const width of [6, 7, 16, 48, 49, 160]) {
-		const { left, right } = handle.renderInline(width)!.bottom;
-		for (const row of [component.render(width)[1]!, [left, right].filter(Boolean).join(" ")]) {
-			assert.ok(visibleWidth(row) <= width);
-			const text = stripAnsi(row).trimEnd();
-			if (width < amount.length) assert.doesNotMatch(text, /\$/);
-			else assert.equal(text.slice(text.indexOf("$")), amount);
+test("plain and inline footers distinguish tiny costs from zero and keep amounts intact", (t) => {
+	for (const [total, amount] of [
+		[0, "$0.0000"],
+		[0.000017677, "<$0.0001"],
+		[0.00005, "$0.0001"],
+		[0.000176767, "$0.0002"],
+	] as const) {
+		const entry = structuredClone(usageEntry);
+		entry.message.usage.cost.total = total;
+		const { component, handle, config } = footerFixture({ entries: [entry] });
+		t.after(() => handle.cleanup());
+		for (const width of [amount.length - 1, amount.length, 16, 48, 49, 160]) {
+			const { left, right } = handle.renderInline(width)!.bottom;
+			for (const row of [component.render(width)[1]!, [left, right].filter(Boolean).join(" ")]) {
+				assert.ok(visibleWidth(row) <= width);
+				const text = stripAnsi(row).trimEnd();
+				if (width < amount.length) assert.doesNotMatch(text, /[<$]/);
+				else assert.equal(text.slice(text.search(/[<$]/)), amount);
+			}
 		}
+		config.footerSegments.cost = false;
+		assert.doesNotMatch(component.render(48)[1]!, /[<$]/);
 	}
-	config.footerSegments.cost = false;
-	assert.doesNotMatch(component.render(48)[1]!, /\$/);
 });
 
 test("a contributed footer row drops the whole cost before truncating tokens", (t) => {

@@ -216,6 +216,11 @@ function renderContextBar(
 	return `${contextIcon} ${renderBar(theme, contextPct, barWidth, resolveIconMode(iconMode) === "ascii")} ${pctText} ${theme.fg("dim", "·")} ${ctxText}`;
 }
 
+function formatSessionCost(cost: number): string {
+	const amount = cost.toFixed(4);
+	return cost > 0 && amount === "0.0000" ? "<$0.0001" : `$${amount}`;
+}
+
 function renderStatsSegments(
 	theme: Theme,
 	totals: UsageTotals,
@@ -235,7 +240,7 @@ function renderStatsSegments(
 	}
 	return {
 		tokens: stats.join(` ${theme.fg("dim", "|")} `),
-		cost: segments.cost ? theme.fg("warning", `$${totals.cost.toFixed(4)}`) : "",
+		cost: segments.cost ? theme.fg("warning", formatSessionCost(totals.cost)) : "",
 	};
 }
 
