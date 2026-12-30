@@ -456,7 +456,7 @@ export function installToolGrouping(options: GroupingOptions) {
 
 	function createCard(segment: ToolGroupSegment) {
 		const elapsed = groupClock();
-		let cache: { width: number; pad: number; colors: Theme["colors"]; icon: string; appearance: number; lines: string[] } | undefined;
+		let cache: { width: number; pad: number; colors: Theme["colors"]; icons: IconGlyphs; appearance: number; lines: string[] } | undefined;
 		const card: Component & { update(next: ToolGroupSegment): void } = {
 			invalidate() { cache = undefined; },
 			update(next) {
@@ -481,13 +481,13 @@ export function installToolGrouping(options: GroupingOptions) {
 			render(width) {
 				const pad = Math.max(0, Math.floor(finite(fields(segment.key)?.outputPad) ?? 1));
 				if (cache && cache.width === width && cache.pad === pad && cache.colors === theme.colors
-					&& cache.icon === icons.toolResult && cache.appearance === appearance) return cache.lines;
+					&& cache.icons === icons && cache.appearance === appearance) return cache.lines;
 				const now = Date.now();
 				const duration = elapsed(segment, now);
 				if (segment.state === "live") return renderLiveGroupLines(segment, theme, icons, width, pad, bright, duration, now);
 				const summary = segment.settled ? buildGroupSummary(segment.tools) : segment;
 				const lines = ["", formatGroupHeaderLine(summary, theme, icons, segment.state === "expanded", width, pad, duration)];
-				if (segment.settled) cache = { width, pad, colors: theme.colors, icon: icons.toolResult, appearance, lines };
+				if (segment.settled) cache = { width, pad, colors: theme.colors, icons, appearance, lines };
 				return lines;
 			},
 		};

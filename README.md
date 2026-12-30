@@ -39,11 +39,15 @@ Want to try it for a single session first?
 pi -e npm:pi-open-tui
 ```
 
+### Themes
+
+Open **Appearance → Global theme** in `/open-tui`. Plugin themes include Catppuccin Mocha, Catppuccin Latte, Tokyo Night, Nord, Gruvbox Dark, Dracula, Rosé Pine Moon, Everforest Dark, GitHub Light, GitHub Dark and One Dark. Press `/` to open the search box and filter the list by name. The results stay visible while you type. Press Enter to browse the filtered list, then use ↑/↓ and Enter to preview a theme. An empty search exits search mode automatically. You can also choose any other installed Pi theme. Esc restores the full list or closes the picker. The confirmation defaults to **Cancel**. **Confirming applies the theme across Pi and replaces any automatic light/dark pair.**
+
 ### Fonts and icons
 
 To get the full icon set, install a [Nerd Font](https://www.nerdfonts.com/font-downloads), select it in your terminal's font settings, and restart the terminal. Note that apps like VS Code and Windows Terminal require configuring the font in their own profiles—installing it in the OS alone isn't enough.
 
-You can switch icon styles anytime in `/open-tui` under **Appearance → Icons** (`auto`, `nerd`, `unicode`, `ascii`). Because `auto` inspects the terminal environment rather than installed fonts, pick `unicode` if you see missing-glyph boxes, or force `nerd` when your terminal (including over SSH) already has a Nerd Font configured.
+Under **Appearance → Icons**, choose the icon mode (`auto`, `nerd`, `unicode`, `ascii`) and style independently. **Classic** is the default. **Minimal** uses Octicons in Nerd mode and fewer symbols in Unicode and ASCII. The sample updates as you switch. If Auto shows missing glyphs, choose Unicode. Select Nerd explicitly when your SSH client uses a Nerd Font.
 
 For automatic detection rules and Kitty spacing tweaks, see [icon detection and spacing](./docs/configuration.md#icons).
 
@@ -65,7 +69,7 @@ Settings are saved to `open-tui.json` in Pi's agent directory (`~/.pi/agent` by 
 | Copy buttons (fullscreen) | General → Messages & tools | On (fullscreen only) |
 | Tool style | General → Messages & tools | Native |
 | Embed footer in border | General → Footer | Off |
-| Icons & cursor style | Appearance | Auto icons, block cursor |
+| Theme, icons & cursor | Appearance | Current theme, Auto + Classic, block cursor |
 | Completion position | Appearance → Editor | Below (default) |
 | Footer fields & run stats | Footer / Run stats | Individually toggleable |
 

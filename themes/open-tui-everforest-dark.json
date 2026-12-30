@@ -1,0 +1,15 @@
+{
+	"$schema": "https://pi.dev/schemas/theme.schema.json",
+	"name": "open-tui-everforest-dark",
+	"appearance": "dark",
+	"vars": {
+		"base": "#2d353b", "text": "#d3c6aa", "primary": "#a7c080", "teal": "#83c092",
+		"green": "#a7c080", "gold": "#dbbc7f", "muted": "#9da9a0", "purple": "#d699b6",
+		"red": "#e67e80", "dim": "#859289", "surface": "#343f44", "highlight": "#475258",
+		"positive": "#34463d", "negative": "#493638", "match": "#4d4636"
+	},
+	"colors": {
+		"accent": "primary", "border": "primary", "borderAccent": "purple", "borderMuted": "dim", "success": "green", "error": "red", "warning": "gold", "muted": "muted", "dim": "dim", "text": "text", "thinkingText": "muted", "selectedBg": "highlight", "scrollbarTrack": "highlight", "scrollbarThumb": "muted", "searchMatchBg": "match", "searchMatchText": "text", "userMessageBg": "highlight", "userMessageText": "text", "customMessageBg": "surface", "customMessageText": "text", "customMessageLabel": "primary", "toolPendingBg": "surface", "toolSuccessBg": "positive", "toolErrorBg": "negative", "toolTitle": "text", "toolOutput": "muted", "mdHeading": "primary", "mdLink": "teal", "mdLinkUrl": "muted", "mdCode": "purple", "mdCodeBlock": "green", "mdCodeBlockBorder": "dim", "mdQuote": "muted", "mdQuoteBorder": "teal", "mdHr": "dim", "mdListBullet": "purple", "toolDiffAdded": "green", "toolDiffRemoved": "red", "toolDiffContext": "muted", "syntaxComment": "muted", "syntaxKeyword": "purple", "syntaxFunction": "primary", "syntaxVariable": "text", "syntaxString": "green", "syntaxNumber": "gold", "syntaxType": "teal", "syntaxOperator": "teal", "syntaxPunctuation": "muted", "thinkingOff": "dim", "thinkingMinimal": "muted", "thinkingLow": "teal", "thinkingMedium": "primary", "thinkingHigh": "purple", "thinkingXhigh": "gold", "thinkingMax": "red", "bashMode": "green"
+	},
+	"export": { "pageBg": "base", "cardBg": "surface", "infoBg": "match" }
+}

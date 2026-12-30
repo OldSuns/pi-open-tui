@@ -22,7 +22,7 @@ Run `/open-tui` to configure the extension interactively. Options are grouped in
 | Tab | Sections |
 | --- | --- |
 | General | Extension, Interface, Messages & tools, Footer |
-| Appearance | Icons, Editor |
+| Appearance | Theme, Icons, Editor |
 | Footer | Basics, Git, Live status, Usage, Other |
 | Run stats | Enable run stats (standalone master switch), Metrics |
 
@@ -47,6 +47,7 @@ A few behaviors worth noting:
 | `settingsLanguage` | `"en"` | `"en"` or `"zh"` — controls the `/open-tui` dialog language |
 | `cursorStyle` | `"block"` | `"block"`, `"bar"`, `"barBlink"`, `"underline"`, or `"underlineBlink"` (non-block styles require terminal cursor-shape support) |
 | `icons.mode` | `"auto"` | `"auto"`, `"nerd"`, `"unicode"`, or `"ascii"` — see [Icons](#icons) |
+| `icons.style` | `"classic"` | `"classic"` or `"minimal"`, independent of icon mode |
 | `thinkingPeek.lines` | `1` | `0` (off), `1`, or `2` — live reasoning preview while Pi's Hide thinking is enabled |
 | `toolView.mode` | `"native"` | `"native"`, `"compact"`, or `"minimal"` — applied when Pi creates each tool row; `"minimal"` additionally folds consecutive intermediate tool calls (and hidden thinking placeholders) between visible assistant replies |
 | `toolView.extensionTools` | `false` | Extends compact and minimal modes to extension, MCP, and built-in replacement tools |
@@ -88,7 +89,7 @@ All keys below are booleans inside `footerSegments`:
 | `runtime` | `true` | Detected project runtime and version, when available |
 | `context` | `true` | Context progress bar, percentage, and token count |
 | `contextBar` | `true` | Visual bar and icon inside the context segment (`false` keeps percentage and tokens only) |
-| `tokens` | `true` | Cumulative input/output tokens and latest assistant cache-hit percentage |
+| `tokens` | `true` | Cumulative input/output tokens and latest assistant cache-hit percentage. Narrow rows omit the uncached/read breakdown first. |
 | `cost` | `true` | Cumulative session cost reported by Pi |
 | `liveTps` | `true` | Live streaming speed estimate beside the working timer |
 | `extensionStatuses` | `true` | Extension `ctx.ui.setStatus()` output (separate row by default), including MCP status |
@@ -115,7 +116,15 @@ All keys below are booleans inside `telemetry` and default to `true`:
 
 Live streaming speed in the footer is controlled separately by `footerSegments.liveTps`. See [usage and telemetry](./implementation.md#usage-and-telemetry) for exact formulas and caveats.
 
+### Pi themes
+
+Open TUI follows the active Pi theme. **Appearance → Global theme** marks the current theme with ✓ and groups the remaining choices under **Plugin themes** and **Other themes**. Each row shows accent, success, warning, error and thinking colors. ↑/↓ previews the selected theme across the dialog. Enter or a click opens confirmation, which defaults to **Cancel**. Esc goes back without saving. **Apply theme** saves a single global theme in Pi, replacing any light/dark pair even if the selected theme is already visible. There is no theme override in `open-tui.json`.
+
+The package registers eleven themes with names starting with `open-tui-`, including `open-tui-catppuccin-mocha`, `open-tui-github-dark`, and `open-tui-one-dark`. Match your terminal background to the selected theme. If trying the package with `pi -e`, switch back to a permanently installed theme before removing the package.
+
 ### Icons
+
+Classic keeps the full set of icons. Minimal uses Octicons in Nerd mode and removes decorative labels in Unicode and ASCII. Unicode shows branches as `(main)` and cache hit rate as `🎯 86.0%` (Classic) or `◎ 86.0%` (Minimal). ASCII uses `CH` for cache hit rate. Icon style is independent of tool style.
 
 | `icons.mode` | Behavior |
 | --- | --- |
@@ -148,7 +157,7 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 | 分页 | 分组 |
 | --- | --- |
 | 常规 | 总开关、界面、消息与工具、底栏 |
-| 外观 | 图标、输入框 |
+| 外观 | 配色、图标、输入框 |
 | 底栏 | 基础信息、Git、运行状态、用量、其他 |
 | 运行统计 | 启用运行统计（独立总开关）、统计项 |
 
@@ -173,6 +182,7 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 | `settingsLanguage` | `"en"` | `"en"` 或 `"zh"`，切换 `/open-tui` 界面的语言 |
 | `cursorStyle` | `"block"` | `"block"`、`"bar"`、`"barBlink"`、`"underline"` 或 `"underlineBlink"`（非块状样式需要终端支持光标形状控制） |
 | `icons.mode` | `"auto"` | `"auto"`、`"nerd"`、`"unicode"` 或 `"ascii"`，详见[图标](#图标) |
+| `icons.style` | `"classic"` | `"classic"`（经典）或 `"minimal"`（极简），与图标模式独立 |
 | `thinkingPeek.lines` | `1` | `0`（关闭）、`1` 或 `2`，在 Pi 开启 Hide thinking 时实时预览推理尾行 |
 | `toolView.mode` | `"native"` | `"native"`、`"compact"` 或 `"minimal"`（界面显示为原生 / 精简 / 极简），在 Pi 创建每条工具行时决定渲染方式；`"minimal"` 额外将可见助手正文之间的连续工具调用与隐藏思考占位折叠为单行摘要 |
 | `toolView.extensionTools` | `false` | 精简与极简模式下同时收纳扩展、MCP 以及同名替换内置工具的扩展 |
@@ -214,7 +224,7 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 | `runtime` | `true` | 识别到的项目运行环境及可用版本号 |
 | `context` | `true` | 上下文进度条、百分比与 Token 用量 |
 | `contextBar` | `true` | 上下文中的可视化进度条与图标；关闭后仅保留百分比和 Token 数 |
-| `tokens` | `true` | 会话累计输入/输出 Token，以及最新助手回复的缓存命中率 |
+| `tokens` | `true` | 会话累计输入/输出 Token，以及最新助手回复的缓存命中率。窄屏会优先省略未缓存与缓存读取的输入明细。 |
 | `cost` | `true` | Pi 上报的会话累计费用 |
 | `liveTps` | `true` | 工作计时器旁显示的实时流式速度估算 |
 | `extensionStatuses` | `true` | 扩展的 `ctx.ui.setStatus()` 状态显示（默认为独立状态行，包含 MCP 状态） |
@@ -241,7 +251,15 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 
 底栏中的实时流式速度由 `footerSegments.liveTps` 单独控制。各指标的计算方式与边界条件见[用量与遥测](./implementation.md#用量与遥测)。
 
+### Pi 主题
+
+Open TUI 默认跟随 Pi。**外观 → 全局主题**用 ✓ 标记当前主题，其他选项分为「插件主题」和「其他主题」。每行色块依次表示强调色、成功色、警告色、错误色和思考色。用 ↑/↓ 预览整个窗口的配色，按 Enter 或点击主题进入确认，确认页默认选中「取消」，Esc 返回且不保存。确认「应用主题」后，Pi 会全局保存单个主题，即使选择的是当前显示的主题，也会替换原有的深浅色配对。`open-tui.json` 不单独保存主题。
+
+扩展包注册了十一套名称以 `open-tui-` 开头的主题，包括 `open-tui-catppuccin-mocha`、`open-tui-github-dark` 和 `open-tui-one-dark`。建议选择与终端背景深浅匹配的主题。通过 `pi -e` 临时试用时，退出前请切回常驻主题。
+
 ### 图标
+
+经典风格显示完整图标。极简风格在 Nerd 模式下使用 Octicons，在 Unicode 和 ASCII 下减少装饰符号。Unicode 模式用 `(main)` 显示分支，缓存命中率分别显示为 `🎯 86.0%`（经典）和 `◎ 86.0%`（极简）。ASCII 模式用 `CH` 标识缓存命中率。图标风格和工具样式可分别设置。
 
 | `icons.mode` | 选择规则 |
 | --- | --- |

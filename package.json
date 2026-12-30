@@ -19,6 +19,7 @@
   "license": "MIT",
   "files": [
     "extensions/",
+    "themes/",
     "docs/",
     "assets/",
     "CHANGELOG.md",
@@ -33,6 +34,9 @@
   "pi": {
     "extensions": [
       "./extensions/open-tui/index.ts"
+    ],
+    "themes": [
+      "./themes"
     ],
     "image": "https://raw.githubusercontent.com/OldSuns/pi-open-tui/main/assets/preview_dashboard_1.png"
   },

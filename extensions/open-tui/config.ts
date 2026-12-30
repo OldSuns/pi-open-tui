@@ -3,7 +3,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import type { IconMode } from "./icons.ts";
+import { ICON_MODES, type IconMode, type IconStyle } from "./icons.ts";
 
 export const CWD_FORMATS = ["auto", "basename", "full"] as const;
 export type CwdFormat = (typeof CWD_FORMATS)[number];
@@ -72,6 +72,7 @@ export interface OpenTuiConfig {
 	cursorStyle: CursorStyle;
 	icons: {
 		mode: IconMode;
+		style: IconStyle;
 	};
 	footerCwdFormat: CwdFormat;
 	footerSegments: FooterSegments;
@@ -90,6 +91,7 @@ export const DEFAULT_CONFIG: OpenTuiConfig = {
 	cursorStyle: "block",
 	icons: {
 		mode: "auto",
+		style: "classic",
 	},
 	footerCwdFormat: "auto",
 	footerSegments: {
@@ -149,8 +151,6 @@ function normalizeToolView(value: unknown): ToolViewConfig {
 		exclude: Array.isArray(source.exclude) ? source.exclude.filter((name): name is string => typeof name === "string") : [],
 	};
 }
-
-const ICON_MODES: IconMode[] = ["auto", "nerd", "unicode", "ascii"];
 
 // Non-boolean flags (e.g. "false" strings) fall back to defaults instead of reading as truthy.
 function normalizeFlags<T extends object>(value: unknown, defaults: T): T {
@@ -231,8 +231,11 @@ export function loadConfig(notify?: (msg: string, level: "warning" | "info") => 
 			}
 			config.footerSegments = normalizeFlags(config.footerSegments, DEFAULT_CONFIG.footerSegments);
 			config.telemetry = normalizeFlags(config.telemetry, DEFAULT_CONFIG.telemetry);
-			if (typeof config.icons !== "object" || config.icons === null || !ICON_MODES.includes(config.icons.mode)) {
+			if (typeof config.icons !== "object" || config.icons === null || Array.isArray(config.icons)) {
 				config.icons = structuredClone(DEFAULT_CONFIG.icons);
+			} else {
+				if (!ICON_MODES.includes(config.icons.mode)) config.icons.mode = DEFAULT_CONFIG.icons.mode;
+				if (config.icons.style !== "minimal") config.icons.style = DEFAULT_CONFIG.icons.style;
 			}
 			if (config.settingsLanguage !== "en" && config.settingsLanguage !== "zh") {
 				config.settingsLanguage = DEFAULT_CONFIG.settingsLanguage;

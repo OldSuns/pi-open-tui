@@ -68,6 +68,10 @@ test("computes full generation rate, TTFT and cost", () => {
 		formatTurnTelemetry(telemetry!, theme, DEFAULT_CONFIG.telemetry, "ascii"),
 		"> TPS 4.0 tok/s | ~ TTFT 4.0s | + 5.0s | ↑ 50 | ↓ 20 | $4.00/M",
 	);
+	assert.equal(
+		formatTurnTelemetry(telemetry, theme, DEFAULT_CONFIG.telemetry, "unicode", "minimal"),
+		"TPS 4.0 tok/s | TTFT 4.0s | ✓ 5.0s | ↑ 50 | ↓ 20 | $4.00/M",
+	);
 });
 
 test("invalid token counts and costs are normalized", () => {

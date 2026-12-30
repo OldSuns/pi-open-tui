@@ -552,6 +552,8 @@ test("real tool scroll cache tracks icons, theme, expansion, padding and result 
 	for (const width of [199, 80, 8, 1]) assert.ok(row.render(width).every(line => visibleWidth(line) <= width));
 	icons = resolveGlyphs("unicode");
 	assert.ok(row.render(80).some(line => line.includes(icons.toolResult)));
+	icons = resolveGlyphs("unicode", "minimal");
+	assert.ok(row.render(80).some(line => line.includes("›")));
 	assert.equal(reads, 0);
 	icons = resolveGlyphs("ascii");
 	row.setOutputPad(3);
@@ -580,6 +582,21 @@ test("real tool scroll cache tracks icons, theme, expansion, padding and result 
 	} finally {
 		initTheme("dark", false);
 	}
+});
+
+test("codemode scroll cache refreshes when a mode changes non-gutter glyphs", () => {
+		const calls = [{ name: "read", args: '{"path":"a.ts"}', status: "ok", durationMs: 1 }];
+		let icons = resolveGlyphs("unicode");
+		const compact = createCompactRenderers("codemode", undefined, () => icons);
+		const tui = new TuiAltScreen(new ProcessTerminal(), false);
+		const row = new ToolExecutionComponent("codemode", "icon-refresh", { code: "await work();" }, { showImages: false }, compact, tui, "/repo");
+		row.updateResult({ ...text("done", { calls }), isError: false });
+		const unicode = plain(row.render(100)).join("\n");
+		assert.match(unicode, /✓ Read/);
+		icons = resolveGlyphs("nerd");
+		const nerd = plain(row.render(100)).join("\n");
+		assert.match(nerd, / Read/);
+		assert.notEqual(nerd, unicode);
 });
 
 test("shell errors retain exit, abort and timeout details", () => {

@@ -83,7 +83,7 @@ export default function (pi: ExtensionAPI) {
 		if (!editor) throw new Error("Open TUI editor is not installed");
 		const snapshot = { ...peek };
 		const frame = peekFrame;
-		const glyphs = resolveGlyphs(config.icons.mode);
+		const glyphs = resolveGlyphs(config.icons.mode, config.icons.style);
 		const lines = config.thinkingPeek.lines;
 		if (editor.setLatestHiddenThinkingLabel((width) => buildPeekLabel(snapshot, frame, glyphs, width, lines, target.ui.theme))) {
 			peekLabelActive = true;
@@ -158,7 +158,7 @@ export default function (pi: ExtensionAPI) {
 			toolGrouping = installToolGrouping({
 				getTui: editor.getTui,
 				getTheme: () => ctx.ui.theme,
-				getGlyphs: () => resolveGlyphs(config.icons.mode),
+				getGlyphs: () => resolveGlyphs(config.icons.mode, config.icons.style),
 				isEnabled: () => config.enabled && config.toolView.mode === "minimal",
 				isAgentWorking: () => state.workingSince !== undefined,
 				getToolsExpanded: () => lastCtx?.ui.getToolsExpanded() ?? false,
@@ -364,7 +364,7 @@ export default function (pi: ExtensionAPI) {
 	pi.on("agent_settled", (event, ctx) => {
 		const telemetry = turnTelemetry.handle(event);
 		if (telemetry && config.enabled && config.telemetry.enabled && isTuiContext(ctx)) {
-			const message = formatTurnTelemetry(telemetry, ctx.ui.theme, config.telemetry, config.icons.mode);
+			const message = formatTurnTelemetry(telemetry, ctx.ui.theme, config.telemetry, config.icons.mode, config.icons.style);
 			if (message) ctx.ui.notify(message, "info");
 		}
 		toolGrouping?.refresh();
@@ -433,7 +433,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			return config.enabled ? config.toolView : { ...config.toolView, mode: "native" };
 		},
-		() => resolveGlyphs(config.icons.mode),
+		() => resolveGlyphs(config.icons.mode, config.icons.style),
 	);
 
 	pi.registerMarkdownTransformer(markCopyScope);
@@ -448,9 +448,10 @@ export default function (pi: ExtensionAPI) {
 			const copyButtonsChanged = config.copyButtons !== newConfig.copyButtons;
 			const floatingChanged = config.floatingAutocomplete !== newConfig.floatingAutocomplete;
 			const thinkingPeekLinesChanged = config.thinkingPeek.lines !== newConfig.thinkingPeek.lines;
+			const iconsChanged = config.icons.mode !== newConfig.icons.mode || config.icons.style !== newConfig.icons.style;
 			const toolGroupingChanged = config.enabled !== newConfig.enabled
 				|| config.toolView.mode !== newConfig.toolView.mode
-				|| config.icons.mode !== newConfig.icons.mode
+				|| iconsChanged
 				|| thinkingPeekLinesChanged;
 			const result = trySaveConfig(newConfig);
 			if (result !== "saved") {
@@ -470,7 +471,7 @@ export default function (pi: ExtensionAPI) {
 			if (newConfig.thinkingPeek.lines === 0 || !newConfig.enabled) {
 				resetPeek();
 				clearPeekLabel(lastCtx);
-			} else if (thinkingPeekLinesChanged && peekLabelActive) {
+			} else if ((thinkingPeekLinesChanged || iconsChanged) && peekLabelActive) {
 				setPeekLabel(lastCtx);
 			}
 			if (cursorStyleChanged && active && editor) {

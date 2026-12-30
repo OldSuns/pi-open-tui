@@ -502,15 +502,14 @@ function lines(
 	glyphs: () => IconGlyphs,
 	cacheable = true,
 ): Component {
-	let cache: { width: number; colors: Theme["colors"]; toolCall: string; toolResult: string; lines: string[] } | undefined;
+	let cache: { width: number; colors: Theme["colors"]; icons: IconGlyphs; lines: string[] } | undefined;
 	return {
 		render(width) {
 			const icons = glyphs();
 			const colors = theme.colors;
-			if (cacheable && cache && cache.width === width && cache.colors === colors
-				&& cache.toolCall === icons.toolCall && cache.toolResult === icons.toolResult) return cache.lines;
+				if (cacheable && cache && cache.width === width && cache.colors === colors && cache.icons === icons) return cache.lines;
 			const rendered = build(width, icons).map((line) => truncateToWidth(line, Math.max(0, width), "…"));
-			if (cacheable) cache = { width, colors, toolCall: icons.toolCall, toolResult: icons.toolResult, lines: rendered };
+				if (cacheable) cache = { width, colors, icons, lines: rendered };
 			return rendered;
 		},
 		invalidate() { cache = undefined; },
