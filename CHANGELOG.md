@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.3] - 2026-12-30
+
+### Added
+
+- Bundle 11 themes and add a searchable theme picker with previews under **Appearance → Global theme** in `/open-tui` (#139).
+- Choose between Classic and Minimal icon styles independently of the icon mode, with a live preview (#139).
+
+### Fixed
+
+- Show session costs to four decimal places, distinguish tiny charges from zero, and keep amounts intact in narrow footers (#137).
+- Remove the duplicate currency symbol from footer costs and run summaries (#137).
+
 ## [0.5.2] - 2026-12-28
 
 ### Added
