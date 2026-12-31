@@ -4,7 +4,7 @@ import type { ExtensionAPI, SourceInfo, Theme, ThemeColor, ToolRenderers } from 
 import { Box, type Component, getCapabilities, getImageDimensions, imageFallback, Spacer, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { ToolViewConfig } from "./config.ts";
 import type { IconGlyphs } from "./icons.ts";
-import { prepareToolPreview } from "./tool-preview.ts";
+import { codeLines, prepareToolPreview } from "./tool-preview.ts";
 import { sanitizeStatus, sanitizeTerminalText, stripAnsi } from "./utils.ts";
 
 type RenderCall = NonNullable<ToolRenderers["renderCall"]>;
@@ -271,22 +271,49 @@ function codemodeOutput(result: ToolResult): ToolResult {
 		? { ...result, content: rest } : result;
 }
 
+interface NestedEdit {
+	path: string;
+	added: number;
+	removed: number;
+	diff: string;
+	truncated: boolean;
+}
+
+const MAX_EDIT_CHARS = 65_536;
+
+function savedEdit(value: unknown): NestedEdit | undefined {
+	if (!value || typeof value !== "object") return;
+	const { path, added, removed, diff, truncated } = value as Record<string, unknown>;
+	if (typeof path !== "string" || typeof diff !== "string" || diff.length > MAX_EDIT_CHARS || typeof truncated !== "boolean"
+		|| typeof added !== "number" || !Number.isSafeInteger(added) || added < 0
+		|| typeof removed !== "number" || !Number.isSafeInteger(removed) || removed < 0) return;
+	return { path, added, removed, diff, truncated };
+}
+
+function editCounts(theme: Theme, { added, removed }: Pick<NestedEdit, "added" | "removed">): string {
+	return theme.fg("dim", " · ") + theme.fg("toolDiffAdded", `+${added}`) + " " + theme.fg("toolDiffRemoved", `-${removed}`);
+}
+
 interface NestedCall {
 	name: string;
 	args: string;
 	status: "running" | "ok" | "error" | "cancelled";
 	durationMs?: number;
+	edit?: NestedEdit;
+	error?: string;
 }
 
-function codemodeCalls(result: ToolResult): NestedCall[] {
+function codemodeCalls(result: ToolResult, showEdits = false): NestedCall[] {
 	const calls = details(result).calls;
 	if (!Array.isArray(calls)) return [];
 	return calls.flatMap((call: unknown): NestedCall[] => {
 		if (typeof call !== "object" || call === null) return [];
-		const { name, args, status, durationMs } = call as Record<string, unknown>;
+		const { name, args, status, durationMs, openTuiEdit, error: message } = call as Record<string, unknown>;
 		if (typeof name !== "string" || typeof args !== "string"
 			|| (status !== "running" && status !== "ok" && status !== "error" && status !== "cancelled")) return [];
-		return [{ name, args, status, durationMs: typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0 ? durationMs : undefined }];
+		const edit = showEdits && name === "edit" && status === "ok" ? savedEdit(openTuiEdit) : undefined;
+		const error = showEdits && name === "edit" && status === "error" ? firstLine(str(message)) : undefined;
+		return [{ name, args, status, edit, error, durationMs: typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0 ? durationMs : undefined }];
 	});
 }
 
@@ -328,9 +355,10 @@ function loadedTools(result: ToolResult): string[] | undefined {
 	return Array.isArray(loaded) && loaded.every((name: unknown) => typeof name === "string" && name.trim()) ? loaded : undefined;
 }
 
-function nestedCallRows(calls: NestedCall[], theme: Theme, cwd: string, icons: IconGlyphs): string[] {
+function nestedCallRows(calls: NestedCall[], theme: Theme, cwd: string, icons: IconGlyphs, width: number): string[] {
 	const ascii = icons.toolResult === "`-";
-	const rows = calls.slice(-3).map((call) => {
+	const visible = calls.filter((call, index) => index >= calls.length - 3 || call.edit || call.error !== undefined);
+	const rows = visible.flatMap((call) => {
 		let detail = firstLine(call.args);
 		try {
 			const args: unknown = JSON.parse(call.args);
@@ -338,14 +366,21 @@ function nestedCallRows(calls: NestedCall[], theme: Theme, cwd: string, icons: I
 				detail = callDetail(call.name, args as Args, cwd) || genericDetail(args as Args, cwd);
 			}
 		} catch { /* Pi truncates long argument JSON for display. */ }
+		if (call.edit) detail = displayPath(call.edit.path, cwd);
 		const label = Object.hasOwn(TOOL_LABELS, call.name) ? TOOL_LABELS[call.name]! : call.name;
 		const color: ThemeColor = call.status === "error" ? "error" : call.status === "running" ? "warning" : "dim";
 		const icon = call.status === "ok" ? icons.done : call.status === "error" ? icons.deleted
 			: call.status === "cancelled" ? ascii ? "-" : "⊘" : ascii ? "..." : "…";
 		const duration = call.durationMs === undefined ? "" : ` · ${formatElapsed(call.durationMs)}`;
-		return theme.fg("dim", ascii ? "|-  " : "├  ") + theme.fg(color, `${icon} ${sanitizeStatus(label)}${detail ? `(${sanitizeStatus(detail)})` : ""}${duration}`);
+		const header = theme.fg("dim", ascii ? "|-  " : "├  ") + theme.fg(color, `${icon} ${sanitizeStatus(label)}${detail ? `(${sanitizeStatus(detail)})` : ""}${duration}`);
+		if (!call.edit) return [call.error ? header + theme.fg("error", ` · ${sanitizeStatus(call.error)}`) : header];
+		const edit = call.edit;
+		const preview = prepareToolPreview("edit", edit.diff, edit.path, theme);
+		return [header + editCounts(theme, edit), ...preview(width, "    "),
+			...(edit.truncated ? [theme.fg("dim", "    … diff truncated (storage limit)")] : [])];
 	});
-	if (calls.length > 3) rows.unshift(theme.fg("dim", `${ascii ? "|-" : "├"}  … ${plural(calls.length - 3, "earlier call")} (ctrl+o to expand)`));
+	const hidden = calls.length - visible.length;
+	if (hidden) rows.unshift(theme.fg("dim", `${ascii ? "|-" : "├"}  … ${plural(hidden, "earlier call")} (ctrl+o to expand)`));
 	return rows;
 }
 
@@ -601,6 +636,7 @@ export function createCompactRenderers(
 	summarizeExtension = summarizeGeneric,
 	fff?: "grep" | "find",
 	pulseIntervalMs = 1000,
+	showEdits = true,
 ): ToolRenderers {
 	const label = toolLabel(toolName);
 	const isShell = !generic && (toolName === "bash" || toolName === "powershell");
@@ -695,6 +731,8 @@ export function createCompactRenderers(
 			if (!lazyNative || context.expanded || feedCollapsedNative(row, options.isPartial, context.isError)) {
 				row.nativeResult = renderNativeResult?.(result, options, theme, nativeContext(context, row, row.nativeResult));
 			}
+			const calls = isCodemode ? codemodeCalls(result, showEdits && !partial) : [];
+			const edits = calls.flatMap(call => call.edit ? [call.edit] : []);
 			if (showNative(context) && row.nativeResult) {
 				if (nativeShell === "self") return row.nativeResult;
 				// The result now closes the card, so the call card drops its pending bottom padding.
@@ -704,6 +742,14 @@ export function createCompactRenderers(
 				row.resultCard.setPaddingX(context.outputPad);
 				row.resultCard.clear();
 				row.resultCard.addChild(row.nativeResult);
+				for (const edit of edits) {
+					row.resultCard.addChild(new Spacer(1));
+					const title = theme.fg("toolTitle", `Edit(${sanitizeStatus(displayPath(edit.path, context.cwd))})`);
+					const body = codeLines(edit.diff).map(line => theme.fg(line.startsWith("+") ? "toolDiffAdded"
+						: line.startsWith("-") ? "toolDiffRemoved" : "toolDiffContext", line));
+					if (edit.truncated) body.push(theme.fg("dim", "… diff truncated (storage limit)"));
+					row.resultCard.addChild(new Text([title + editCounts(theme, edit), ...body].join("\n"), 0, 0));
+				}
 				row.resultCard.addChild(new Spacer(1));
 				return row.resultCard;
 			}
@@ -719,7 +765,9 @@ export function createCompactRenderers(
 			const duration = timed && context.durationMs !== undefined ? ` · ${formatElapsed(context.durationMs)}` : "";
 			const summary = partial ? "" : summarize(result, args, context.durationMs, context.isError);
 			const tail = partial && isShell ? tailResultLines(result, LIVE_TAIL_LINES) : [];
-			const calls = isCodemode ? codemodeCalls(result) : [];
+			const total = edits.reduce((sum, edit) => ({
+				added: sum.added + edit.added, removed: sum.removed + edit.removed,
+			}), { added: 0, removed: 0 });
 			const body = isCodemode && !partial ? context.isError
 				? codemodeError(result) : codemodeBody(result)[0] : undefined;
 			const loaded = isToolSearch && !partial && !context.isError ? loadedTools(result) : undefined;
@@ -733,9 +781,12 @@ export function createCompactRenderers(
 					const status = partial ? `Running…${elapsed}${counts ? ` · ${counts}` : ""}`
 						: context.isError ? summarizeCodemode(result, duration, "Failed") : summary;
 					const color = context.isError ? "error" : partial || calls.some((call) => call.status === "error" || call.status === "cancelled") ? "warning" : "dim";
+					const label = edits.length && !context.isError && color === "warning"
+						? status.split(/(\d+ (?:failed|cancelled))/).map((part, i) => theme.fg(i % 2 ? "warning" : "dim", part)).join("")
+						: theme.fg(color, status);
 					return [
-						...nestedCallRows(calls, theme, context.cwd, icons).map((line) => `${pad}  ${line}`),
-						gutter + theme.fg(color, status),
+						...nestedCallRows(calls, theme, context.cwd, icons, width - pad.length - 2).map((line) => `${pad}  ${line}`),
+						gutter + label + (edits.length ? editCounts(theme, total) : ""),
 						...(body ? [indent + theme.fg(context.isError ? "error" : "toolOutput", sanitizeStatus(body))] : []),
 					];
 				}
@@ -772,7 +823,7 @@ export function createCompactRenderers(
 const OWNED_TOOLS = new Set(Object.keys(TOOL_LABELS));
 
 /**
- * Display-only: Pi's tools, execution, arguments and results are untouched. The configuration is
+ * Display-only: tool execution and model-visible content are untouched. The configuration is
  * read when Pi builds a row, so changing it affects new rows only.
  */
 export function registerToolView(
@@ -782,8 +833,50 @@ export function registerToolView(
 	pulseIntervalMs = 1000,
 ): void {
 	const running = new Map<string, RowState | undefined>();
-	pi.on("tool_execution_start", (event) => { running.set(event.toolCallId, undefined); });
+	// 子调用不会单独写入会话。按父、子 ID 关联最终结果，不依赖并行调用的完成顺序。
+	const pending = new Map<string, { edits: Map<string, NestedEdit>; remaining: number }>();
+	const paths = new Map<string, string>();
+	pi.on("tool_execution_start", (event) => {
+		running.set(event.toolCallId, undefined);
+		if (event.toolName === "edit" && event.parentToolCallId && pending.has(event.parentToolCallId)) {
+			paths.set(event.toolCallId, str(event.args?.path ?? event.args?.file_path));
+		}
+		if (event.toolName !== "codemode") return;
+		const view = getView();
+		if (view.mode !== "compact" || view.exclude.includes("codemode") || view.exclude.includes("edit")) return;
+		const tools = pi.getAllTools();
+		if (["codemode", "edit"].every(name => tools.some(tool => tool.name === name && tool.sourceInfo?.source === "builtin"))) {
+			pending.set(event.toolCallId, { edits: new Map(), remaining: MAX_EDIT_CHARS });
+		}
+	});
+	pi.on("tool_result", (event) => {
+		if (event.toolName !== "codemode") return;
+		const batch = pending.get(event.toolCallId);
+		if (!batch?.edits.size) return;
+		const info = details(event);
+		if (!Array.isArray(info.calls)) return;
+		const calls = info.calls.map((call: unknown) => {
+			if (!call || typeof call !== "object" || !("id" in call) || typeof call.id !== "string"
+				|| !("name" in call) || call.name !== "edit" || !("status" in call) || call.status !== "ok") return call;
+			const edit = batch.edits.get(call.id);
+			return edit ? { ...call, openTuiEdit: edit } : call;
+		});
+		return { details: { ...info, calls } };
+	});
 	pi.on("tool_execution_end", (event) => {
+		const path = paths.get(event.toolCallId);
+		paths.delete(event.toolCallId);
+		pending.delete(event.toolCallId);
+		const batch = event.parentToolCallId && pending.get(event.parentToolCallId);
+		if (batch && path && !event.isError && event.toolName === "edit") {
+			const diff = str(event.result?.details?.diff);
+			if (diff) {
+				const truncated = diff.length > batch.remaining;
+				const saved = truncated ? diff.slice(0, Math.max(0, diff.lastIndexOf("\n", batch.remaining))) : diff;
+				batch.remaining -= saved.length;
+				batch.edits.set(event.toolCallId, { path, ...diffStats(diff), diff: saved, truncated });
+			}
+		}
 		const row = running.get(event.toolCallId);
 		if (row) {
 			stopPulse(row);
@@ -794,6 +887,8 @@ export function registerToolView(
 	pi.on("session_shutdown", () => {
 		for (const row of running.values()) if (row) stopPulse(row);
 		running.clear();
+		pending.clear();
+		paths.clear();
 	});
 	pi.registerToolRenderer((toolName, next) => {
 		const native = next();
@@ -802,7 +897,11 @@ export function registerToolView(
 		const sourceInfo = OWNED_TOOLS.has(toolName) || view.extensionTools && FFF_TOOLS.has(toolName)
 			? pi.getAllTools().find((tool) => tool.name === toolName)?.sourceInfo : undefined;
 		const builtin = OWNED_TOOLS.has(toolName) && sourceInfo?.source === "builtin";
-		if (builtin) return native || toolName === "tool_search" ? createCompactRenderers(toolName, native, glyphs, running, false, summarizeGeneric, undefined, pulseIntervalMs) : native;
+		if (builtin) {
+			if (!native && toolName !== "tool_search") return native;
+			return createCompactRenderers(toolName, native, glyphs, running, false, summarizeGeneric, undefined, pulseIntervalMs,
+				view.mode === "compact" && !view.exclude.includes("edit"));
+		}
 		if (!view.extensionTools) return native;
 		const fff = fffKind(toolName, sourceInfo);
 		return createCompactRenderers(toolName, native, glyphs, running, true,

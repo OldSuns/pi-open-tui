@@ -289,6 +289,89 @@ test("real codemode and tool search collapse by default and expand natively", as
 	assert.equal(runner.resolveToolRenderers("codemode", () => native), native);
 });
 
+test("compact codemode keeps each edit, sums successful changes and expands saved diffs", async (t) => {
+	const { cwd, session, runner, view } = await withToolSession(t, "builtin");
+	const native = session.getToolDefinition("codemode")!;
+	const compact = runner.resolveToolRenderers("codemode", () => native)!;
+	const id = "parent";
+	const args = { code: [
+		'await tools.write({ path: "sample.ts", content: "start" });',
+		'await tools.edit({ path: "sample.ts", edits: [{ oldText: "start", newText: "first\\nsecond" }] });',
+		'try { await tools.edit({ path: "sample.ts", edits: [{ oldText: "missing", newText: "unused" }] }); } catch {}',
+		'await tools.edit({ path: "sample.ts", edits: [{ oldText: "second", newText: "last" }] });',
+		'for (let i = 0; i < 4; i++) await tools.read({ path: "sample.ts" });',
+		'text("script output");',
+	].join("\n") };
+	session.agent.state.messages.push({
+		role: "assistant", content: [{ type: "toolCall", id, name: "codemode", arguments: args }],
+		api: "openai-responses", provider: "openai", model: "test", stopReason: "toolUse", timestamp: 0,
+		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+	});
+	await runner.emit({ type: "tool_execution_start", toolName: "codemode", toolCallId: id, args });
+	const result = await native.execute(id, args, undefined, undefined, runner.createToolContext(id, undefined));
+	assert.ok(!result.isError, JSON.stringify(result.content));
+	assert.equal(await readFile(join(cwd, "sample.ts"), "utf8"), "first\nlast");
+	const patch = await runner.emitToolResult({ type: "tool_result", toolName: "codemode", toolCallId: id,
+		input: args, content: result.content, details: result.details, isError: false });
+	const saved = JSON.parse(JSON.stringify({ ...result, ...patch }));
+	assert.deepEqual(saved.content, result.content);
+	await runner.emit({ type: "tool_execution_end", toolName: "codemode", toolCallId: id, result: saved, isError: false });
+	const ctx = context({ args, cwd, durationMs: 5300, executionStarted: false });
+	const rows = resultRows(compact, saved, ctx, 160, piTheme);
+	const shown = plain(rows).join("\n");
+	assert.match(shown, /Edit\(sample\.ts\).*\+2 -1.*-1 start.*\+2 second.*Edit\(sample\.ts\).*\+1 -1.*-2 second.*\+2 last/s);
+	assert.match(shown, /Done · 8 calls · 1 failed · 5\.3s · \+3 -2/);
+	assert.match(shown, /script output/);
+	assert.match(shown, /✗ Edit\(sample\.ts\)/);
+	assert.equal(shown.match(/Read\(sample\.ts\)/g)?.length, 3);
+	assert.ok(rows.some(line => line.includes(piTheme.fg("toolDiffAdded", "+3")) && line.includes(piTheme.fg("toolDiffRemoved", "-2"))));
+	const expanded = plain(resultRows(compact, saved, { ...ctx, expanded: true }, 160, piTheme)).join("\n");
+	assert.match(expanded, /script output/);
+	assert.match(expanded, /-1 start.*\+2 last/s);
+	for (const width of [1, 8, 36]) assert.ok(resultRows(compact, saved, ctx, width, piTheme).every(line => visibleWidth(line) <= width));
+	view.mode = "minimal";
+	const minimal = runner.resolveToolRenderers("codemode", () => native)!;
+	assert.doesNotMatch(plain(resultRows(minimal, saved, context(), 160, piTheme)).join("\n"), /\+3 -2|\+2 last/);
+});
+
+test("codemode edit history isolates concurrent parents, caps diff text and keeps exact counts", async (t) => {
+	const { runner, session, view } = await withToolSession(t, "builtin");
+	const native = session.getToolDefinition("codemode")!;
+	const compact = runner.resolveToolRenderers("codemode", () => native)!;
+	const start = (id: string) => runner.emit({ type: "tool_execution_start", toolName: "codemode", toolCallId: id, args: {} });
+	const edit = async (parentToolCallId: string, id: string, diff: string) => {
+		const call = { toolName: "edit", parentToolCallId, toolCallId: id };
+		await runner.emit({ ...call, type: "tool_execution_start", args: { path: id + ".txt" } });
+		await runner.emit({ ...call, type: "tool_execution_end", result: text("ok", { diff }), isError: false });
+	};
+	const finish = (id: string, children: string[]) => runner.emitToolResult({
+		type: "tool_result", toolCallId: id, toolName: "codemode", input: {}, content: [], isError: false,
+		details: { calls: children.map(child => ({ id: child, name: "edit", status: "ok", args: "{}" })) },
+	});
+	await start("a");
+	await start("b");
+	await edit("a", "a/2", "-1 original\n+1 second");
+	await edit("b", "b/1", "+1 unrelated");
+	const long = Array.from({ length: 20 }, (_, i) => "+" + (i + 1) + " row" + (i + 1)).join("\n");
+	await edit("a", "a/1", long + "\n+21 " + "x".repeat(70_000));
+	const a = text("", (await finish("a", ["a/1", "a/2"]))?.details);
+	const b = text("", (await finish("b", ["b/1"]))?.details);
+	const render = (result: ToolResult, expanded = false) => plain(resultRows(compact, result, context({ expanded }), 150, piTheme)).join("\n");
+	assert.match(render(a), /a\/1\.txt.*row16.*4 lines.*diff truncated.*a\/2\.txt.*Done · 2 calls · \+22 -1/s);
+	assert.doesNotMatch(render(a), /row17|unrelated/);
+	assert.match(render(a, true), /row20.*diff truncated.*original/s);
+	assert.match(render(b), /unrelated.*Done · 1 call · \+1 -0/s);
+	assert.ok(JSON.stringify(a).length < 2000);
+	await runner.emit({ type: "tool_execution_end", toolName: "codemode", toolCallId: "a", result: a, isError: false });
+	assert.equal(await finish("a", ["a/1"]), undefined);
+	await runner.emit({ type: "session_shutdown", reason: "reload" });
+	assert.equal(await finish("b", ["b/1"]), undefined);
+	view.exclude = ["edit"];
+	await start("excluded");
+	await edit("excluded", "excluded/1", "+1 omitted");
+	assert.equal(await finish("excluded", ["excluded/1"]), undefined);
+});
+
 test("codemode previews skip saved-output truncation headers and preserve warnings otherwise", () => {
 	const warning = "Warning: truncated output (original token count: 1000)";
 	const header = `${warning}\nTotal output lines: 200\n\n`;
