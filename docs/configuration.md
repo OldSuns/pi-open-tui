@@ -22,7 +22,7 @@ Run `/open-tui` to configure the extension interactively. Options are grouped in
 | Tab | Sections |
 | --- | --- |
 | General | Extension, Interface, Messages & tools, Footer |
-| Appearance | Theme, Icons, Editor |
+| Appearance | Icons, Editor |
 | Footer | Basics, Git, Live status, Usage, Other |
 | Run stats | Enable run stats (standalone master switch), Metrics |
 
@@ -116,12 +116,6 @@ All keys below are booleans inside `telemetry` and default to `true`:
 
 Live streaming speed in the footer is controlled separately by `footerSegments.liveTps`. See [usage and telemetry](./implementation.md#usage-and-telemetry) for exact formulas and caveats.
 
-### Pi themes
-
-Open TUI follows the active Pi theme. **Appearance → Global theme** marks the current theme with ✓ and groups the remaining choices under **Plugin themes** and **Other themes**. Each row shows accent, success, warning, error and thinking colors. ↑/↓ previews the selected theme across the dialog. Enter or a click opens confirmation, which defaults to **Cancel**. Esc goes back without saving. **Apply theme** saves a single global theme in Pi, replacing any light/dark pair even if the selected theme is already visible. There is no theme override in `open-tui.json`.
-
-The package registers eleven themes with names starting with `open-tui-`, including `open-tui-catppuccin-mocha`, `open-tui-github-dark`, and `open-tui-one-dark`. Match your terminal background to the selected theme. If trying the package with `pi -e`, switch back to a permanently installed theme before removing the package.
-
 ### Icons
 
 Classic keeps the full set of icons. Minimal uses Octicons in Nerd mode and removes decorative labels in Unicode and ASCII. Unicode shows branches as `(main)` and cache hit rate as `🎯 86.0%` (Classic) or `◎ 86.0%` (Minimal). ASCII uses `CH` for cache hit rate. Icon style is independent of tool style.
@@ -157,7 +151,7 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 | 分页 | 分组 |
 | --- | --- |
 | 常规 | 总开关、界面、消息与工具、底栏 |
-| 外观 | 配色、图标、输入框 |
+| 外观 | 图标、输入框 |
 | 底栏 | 基础信息、Git、运行状态、用量、其他 |
 | 运行统计 | 启用运行统计（独立总开关）、统计项 |
 
@@ -251,12 +245,6 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 
 底栏中的实时流式速度由 `footerSegments.liveTps` 单独控制。各指标的计算方式与边界条件见[用量与遥测](./implementation.md#用量与遥测)。
 
-### Pi 主题
-
-Open TUI 默认跟随 Pi。**外观 → 全局主题**用 ✓ 标记当前主题，其他选项分为「插件主题」和「其他主题」。每行色块依次表示强调色、成功色、警告色、错误色和思考色。用 ↑/↓ 预览整个窗口的配色，按 Enter 或点击主题进入确认，确认页默认选中「取消」，Esc 返回且不保存。确认「应用主题」后，Pi 会全局保存单个主题，即使选择的是当前显示的主题，也会替换原有的深浅色配对。`open-tui.json` 不单独保存主题。
-
-扩展包注册了十一套名称以 `open-tui-` 开头的主题，包括 `open-tui-catppuccin-mocha`、`open-tui-github-dark` 和 `open-tui-one-dark`。建议选择与终端背景深浅匹配的主题。通过 `pi -e` 临时试用时，退出前请切回常驻主题。
-
 ### 图标
 
 经典风格显示完整图标。极简风格在 Nerd 模式下使用 Octicons，在 Unicode 和 ASCII 下减少装饰符号。Unicode 模式用 `(main)` 显示分支，缓存命中率分别显示为 `🎯 86.0%`（经典）和 `◎ 86.0%`（极简）。ASCII 模式用 `CH` 标识缓存命中率。图标风格和工具样式可分别设置。
@@ -288,7 +276,8 @@ The complete default configuration is shared by both language references. Set `s
   "settingsLanguage": "en",
   "cursorStyle": "block",
   "icons": {
-    "mode": "auto"
+    "mode": "auto",
+    "style": "classic"
   },
   "footerCwdFormat": "auto",
   "footerSegments": {

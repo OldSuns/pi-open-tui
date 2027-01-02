@@ -39,10 +39,6 @@ pi install npm:pi-open-tui
 pi -e npm:pi-open-tui
 ```
 
-### 配色主题
-
-在 `/open-tui` 的**外观 → 全局主题**中，「插件主题」提供 Catppuccin Mocha、Catppuccin Latte、Tokyo Night、Nord、Gruvbox Dark、Dracula、Rosé Pine Moon、Everforest Dark、GitHub Light、GitHub Dark 和 One Dark。按 `/` 打开搜索框并按名称筛选，输入时会保留结果列表。按 Enter 浏览筛选结果，再用 ↑/↓ 和 Enter 预览主题。搜索框清空后会自动退出搜索模式。也可以选择其他已安装的 Pi 主题。Esc 会恢复完整列表，再按一次可关闭选择器。确认页默认选中「取消」。**确认应用后会更改整个 Pi 的配色，并替换原有的深浅色自动配对。**
-
 ### 字体与图标
 
 想要显示完整的图标，先安装一款 [Nerd Font](https://www.nerdfonts.com/font-downloads)，然后在终端配置里选中它并重启终端。注意，VS Code、Windows Terminal 等终端必须在各自的配置文件里指定字体，仅在系统中安装是不够的。
@@ -69,7 +65,7 @@ pi -e npm:pi-open-tui
 | 复制按钮（全屏） | 常规 → 消息与工具 | 开启（仅全屏模式） |
 | 工具显示样式 | 常规 → 消息与工具 | 原生 |
 | 底栏嵌入边框 | 常规 → 底栏 | 关闭 |
-| 主题、图标与光标 | 外观 | 当前主题、自动图标 + 经典、方块光标 |
+| 图标与光标样式 | 外观 | 自动图标 + 经典、方块光标 |
 | 补全位置 | 外观 → 输入框 | 下方（默认） |
 | 底栏字段与运行统计 | 底栏 / 运行统计 | 支持逐项开关 |
 

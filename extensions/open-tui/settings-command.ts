@@ -3,11 +3,9 @@ import {
 	Box,
 	getKeybindings,
 	getSelectPageIndex,
-	Input,
 	Key,
 	matchesKey,
 	SelectList,
-	sliceByColumn,
 	type SelectItem,
 	type TUI,
 	type TuiMouseEvent,
@@ -19,13 +17,11 @@ import {
 import { CURSOR_STYLES, TOOL_VIEW_MODES, type OpenTuiConfig, type SettingsLanguage, type ThinkingPeekLines } from "./config.ts";
 import { resolveFooterGlyphs } from "./footer.ts";
 import { branchLabel, ICON_MODES, iconPrefix } from "./icons.ts";
-import { sanitizeTerminalText } from "./utils.ts";
 
 interface SettingItem {
 	id: string;
 	label: string;
 	currentValue: string;
-	swatch?: string;
 }
 
 interface SettingGroup {
@@ -50,7 +46,6 @@ const COPY = {
 			interface: "Interface",
 			messages: "Messages & tools",
 			footer: "Footer",
-			theme: "Theme",
 			icons: "Icons",
 			editor: "Editor",
 			location: "Basics",
@@ -74,7 +69,6 @@ const COPY = {
 			floatingAutocomplete: "Completion position",
 			iconMode: "Icon mode",
 			iconStyle: "Icon style",
-			theme: "Global theme",
 			cwd: "Working directory",
 			hostname: "Hostname",
 			sessionName: "Session name",
@@ -112,20 +106,6 @@ const COPY = {
 			styles: { classic: "Classic", minimal: "Minimal" },
 		},
 		preview: "Preview",
-		themeTitle: "Select global theme",
-		searchThemes: "Search themes",
-		searchPlaceholder: "Type a theme name and press Enter",
-		searchHint: "Type to filter · Enter browse · Esc back",
-		noThemes: "No matching themes",
-		currentTheme: "Current theme",
-		pluginThemes: "Plugin themes",
-		otherThemes: "Other themes",
-		themeHint: "↑/↓ Preview · Enter Select · / Search · Esc Back",
-		themeWarning: "This changes Pi globally and replaces any light/dark pair.",
-		shortWarning: "Replaces light/dark pair",
-		apply: "Apply theme",
-		cancel: "Cancel",
-		themeError: "Cannot load theme",
 	},
 	zh: {
 		title: "Open TUI 设置",
@@ -135,7 +115,6 @@ const COPY = {
 			interface: "界面",
 			messages: "消息与工具",
 			footer: "底栏",
-			theme: "配色",
 			icons: "图标",
 			editor: "输入框",
 			location: "基础信息",
@@ -159,7 +138,6 @@ const COPY = {
 			floatingAutocomplete: "补全位置",
 			iconMode: "图标模式",
 			iconStyle: "图标风格",
-			theme: "全局主题",
 			cwd: "当前目录",
 			hostname: "主机名",
 			sessionName: "会话名称",
@@ -197,20 +175,6 @@ const COPY = {
 			styles: { classic: "经典", minimal: "极简" },
 		},
 		preview: "预览",
-		themeTitle: "选择全局主题",
-		searchThemes: "搜索主题",
-		searchPlaceholder: "输入主题名称后按 Enter",
-		searchHint: "输入筛选 · Enter 浏览结果 · Esc 返回",
-		noThemes: "没有匹配的主题",
-		currentTheme: "当前主题",
-		pluginThemes: "插件主题",
-		otherThemes: "其他主题",
-		themeHint: "↑/↓ 预览 · Enter 选择 · / 搜索 · Esc 返回",
-		themeWarning: "将更改 Pi 全局主题，并替换已有的深浅色配对。",
-		shortWarning: "替换深浅色配对",
-		apply: "应用主题",
-		cancel: "取消",
-		themeError: "无法加载主题",
 	},
 } as const;
 
@@ -243,7 +207,7 @@ const TELEMETRY_KEYS: readonly [TelemetryKey, LabelKey][] = [
 	["cost", "costRate"],
 ];
 
-function buildGroups(tab: Tab, config: OpenTuiConfig, copy: SettingsCopy, themeName: string): SettingGroup[] {
+function buildGroups(tab: Tab, config: OpenTuiConfig, copy: SettingsCopy): SettingGroup[] {
 	const flag = (value: boolean) => value ? copy.values.on : copy.values.off;
 	const peekLabels = [copy.values.thinkingPeek.off, copy.values.thinkingPeek.one, copy.values.thinkingPeek.two];
 	switch (tab) {
@@ -272,7 +236,6 @@ function buildGroups(tab: Tab, config: OpenTuiConfig, copy: SettingsCopy, themeN
 			];
 		case "icons":
 			return [
-				{ label: copy.sections.theme, items: [{ id: "theme", label: copy.labels.theme, currentValue: themeName || "" }] },
 				{ label: copy.sections.icons, items: [
 					{ id: "mode", label: copy.labels.iconMode, currentValue: copy.values.icons[config.icons.mode] },
 					{ id: "style", label: copy.labels.iconStyle, currentValue: copy.values.styles[config.icons.style] },
@@ -308,8 +271,8 @@ function buildGroups(tab: Tab, config: OpenTuiConfig, copy: SettingsCopy, themeN
 	}
 }
 
-function buildItems(groups: SettingGroup[]): SettingRow[] {
-	return groups.flatMap<SettingRow>((group) => [
+function buildItems(tab: Tab, config: OpenTuiConfig): SettingRow[] {
+	return buildGroups(tab, config, COPY[config.settingsLanguage]).flatMap<SettingRow>((group) => [
 		...(group.label ? [{ kind: "header" as const, label: group.label }] : []),
 		...group.items.map((item) => ({ kind: "setting" as const, item })),
 	]);
@@ -378,7 +341,7 @@ class SectionedSettingsList {
 			return [{
 				value: item.id,
 				// Reserve Box padding (2), SelectList prefix/safety (4), and ": " (2).
-				label: item.swatch ? fitThemeName(item.label, width - 6) : compact && item.currentValue
+				label: compact
 					? `${truncateToWidth(item.label, Math.max(0, width - 8 - visibleWidth(item.currentValue)))}: ${item.currentValue}`
 					: item.label,
 				description: compact ? undefined : item.currentValue,
@@ -424,15 +387,9 @@ class SectionedSettingsList {
 	render(width: number): string[] {
 		const settingLines = this.selectList.render(width);
 		let itemIndex = 0;
-		const lines = this.rows.map((row) => {
-			if (row.kind === "header") return sectionLine(this.theme, row.label, width);
-			const line = this.theme.fg("text", settingLines[itemIndex++]!);
-			const swatch = row.item.swatch;
-			if (!swatch) return line;
-			const space = width - visibleWidth(swatch) - 2;
-			const gap = space - visibleWidth(line);
-			return gap > 0 ? line + " ".repeat(gap) + swatch : line;
-		});
+		const lines = this.rows.map((row) => (
+			row.kind === "header" ? sectionLine(this.theme, row.label, width) : this.theme.fg("text", settingLines[itemIndex++]!)
+		));
 		const { start, end } = this.visibleRange();
 		const visible = lines.slice(start, end);
 		if (this.showScrollInfo) {
@@ -481,12 +438,10 @@ class SectionedSettingsList {
 		}
 		const itemId = event.type === "click" ? this.pressedItemId ?? row.item.id : row.item.id;
 		this.pressedItemId = event.type === "press" ? itemId : undefined;
-		// A new preview rebuilds this list. Keep the pressed row until the click lands.
-		if (event.type === "press" && row.item.swatch) return { handled: true, render: false };
 		this.selectItem(itemId);
 		const selected = this.getSelectedItem();
 		if (selected) {
-			if (!row.item.swatch) this.onSelectionChange?.(selected);
+			this.onSelectionChange?.(selected);
 			if (event.type === "click") this.onSelect?.(selected);
 		}
 		return { handled: true, focus: true, render: true };
@@ -495,25 +450,6 @@ class SectionedSettingsList {
 	invalidate(): void {
 		this.selectList.invalidate();
 	}
-}
-
-// Preserve the variant at the end of names like Catppuccin Latte and Catppuccin Mocha.
-function fitThemeName(name: string, width: number): string {
-	const size = visibleWidth(name);
-	if (size <= width) return name;
-	if (width <= 1) return "…";
-	return "…" + sliceByColumn(name, size - width + 1, width - 1, true);
-}
-
-function themeLabel(name: string): string {
-	const safe = sanitizeTerminalText(name);
-	const words = safe.replace(/^open-tui-/, "").replace(/^catppuccin-tui-/, "catppuccin-").split(/[-_ ]+/);
-	return words.map((word) => {
-		if (word === "frappe") return "Frappé";
-		if (word === "rose") return "Rosé";
-		if (word === "github") return "GitHub";
-		return word.charAt(0).toUpperCase() + word.slice(1);
-	}).join(" ").trim() || safe;
 }
 
 function appearanceSample(theme: Theme, config: OpenTuiConfig, width: number): string {
@@ -528,49 +464,6 @@ function appearanceSample(theme: Theme, config: OpenTuiConfig, width: number): s
 	return truncateToWidth(text, Math.max(1, width - 4), "");
 }
 
-const PLUGIN_THEMES = [
-	"open-tui-catppuccin-mocha", "open-tui-catppuccin-latte", "open-tui-tokyo-night",
-	"open-tui-nord", "open-tui-gruvbox-dark", "open-tui-dracula",
-	"open-tui-rose-pine-moon", "open-tui-everforest-dark", "open-tui-github-light",
-	"open-tui-github-dark", "open-tui-one-dark",
-];
-
-function themeChoices(
-	ui: ExtensionContext["ui"],
-	current: string | undefined,
-	copy: SettingsCopy,
-	query = "",
-	preferred?: string,
-) {
-	const themes = new Map<string, Theme>();
-	const active: SettingItem[] = [], plugins: SettingItem[] = [], other: SettingItem[] = [];
-	const normalizedQuery = query.trim().toLocaleLowerCase();
-	for (const { name } of ui.getAllThemes()) {
-		// SelectList falls back to the raw value when the display label is empty.
-		if (!name.trim() || sanitizeTerminalText(name) !== name) continue;
-		const theme = ui.getTheme(name);
-		if (!theme) continue;
-		themes.set(name, theme);
-		if (normalizedQuery && !themeLabel(name).toLocaleLowerCase().includes(normalizedQuery)) continue;
-		const swatch = (["accent", "success", "warning", "error", "thinkingHigh"] as const)
-			.map((token) => theme.fg(token, "■")).join(" ");
-		const items = name === current ? active : PLUGIN_THEMES.includes(name) ? plugins : other;
-		items.push({ id: name, label: themeLabel(name), currentValue: "", swatch: name === current ? "✓" : swatch });
-	}
-	plugins.sort((a, b) => PLUGIN_THEMES.indexOf(a.id) - PLUGIN_THEMES.indexOf(b.id));
-	const groups = [
-		{ label: copy.currentTheme, items: active },
-		{ label: copy.pluginThemes, items: plugins },
-		{ label: copy.otherThemes, items: other },
-	].filter((group) => group.items.length);
-	const visibleItems = groups.flatMap((group) => group.items);
-	const selected = visibleItems.find((item) => item.id === preferred)?.id
-		?? visibleItems.find((item) => item.id === current)?.id
-		?? visibleItems[0]?.id
-		?? (current && themes.has(current) ? current : themes.keys().next().value);
-	return selected ? { themes, groups, selected, confirmation: "", query, searching: false } : undefined;
-}
-
 interface SettingsUiHandle {
 	render: (width: number) => readonly string[];
 	invalidate: () => void;
@@ -579,10 +472,6 @@ interface SettingsUiHandle {
 }
 
 class SettingsUi implements SettingsUiHandle {
-	private picker?: ReturnType<typeof themeChoices>;
-	private themeSearch?: Input;
-	private themeSearchFocused = false;
-	private readonly ui: ExtensionContext["ui"];
 	private tab: Tab = "features";
 	private config: OpenTuiConfig;
 	private selectList!: SectionedSettingsList;
@@ -602,96 +491,21 @@ class SettingsUi implements SettingsUiHandle {
 		config: OpenTuiConfig,
 		onChange: (config: OpenTuiConfig) => void,
 		onClose: () => void,
-		ui: ExtensionContext["ui"],
 	) {
-		this.ui = ui;
 		this.tui = tui;
 		this.theme = theme;
 		this.config = config;
 		this.onChange = onChange;
 		this.onClose = onClose;
-		this.container = new Box(1, 1, (s: string) => this.previewTheme().bg("customMessageBg", s));
-		this.rebuild();
-	}
-
-	private previewTheme(): Theme {
-		return this.picker?.themes.get(this.picker.selected) ?? this.theme;
-	}
-
-	private beginThemeSearch(): void {
-		if (!this.picker) return;
-		const copy = COPY[this.config.settingsLanguage];
-		this.picker.searching = true;
-		this.themeSearchFocused = true;
-		this.themeSearch = new Input({ prompt: "  ", placeholder: copy.searchPlaceholder, placeholderStyle: (text) => this.theme.fg("dim", text) });
-		this.themeSearch.setValue(this.picker.query);
-		this.themeSearch.onSubmit = (value) => {
-			this.themeSearchFocused = false;
-			this.refreshThemeSearch(value);
-		};
-		this.themeSearch.onEscape = () => {
-			this.exitThemeSearch();
-		};
-		this.rebuild();
-	}
-
-	private refreshThemeSearch(query: string): void {
-		if (!this.picker) return;
-		if (!query.trim()) {
-			this.exitThemeSearch();
-			return;
-		}
-		const copy = COPY[this.config.settingsLanguage];
-		const next = themeChoices(this.ui, this.theme.name, copy, query, this.picker.selected);
-		if (!next) return;
-		next.searching = true;
-		this.picker = next;
-		this.rebuild();
-	}
-
-	private exitThemeSearch(): void {
-		if (!this.picker) return;
-		this.picker.searching = false;
-		this.picker.query = "";
-		this.themeSearch = undefined;
-		this.themeSearchFocused = false;
-		this.picker = themeChoices(this.ui, this.theme.name, COPY[this.config.settingsLanguage], "") ?? this.picker;
+		this.container = new Box(1, 1, (s: string) => theme.bg("customMessageBg", s));
 		this.rebuild();
 	}
 
 	private applySetting(itemId: string): void {
 		this.selectedItemByTab[this.tab] = itemId;
-		if (this.tab === "icons" && itemId === "theme") {
-			const copy = COPY[this.config.settingsLanguage];
-			this.picker = themeChoices(this.ui, this.theme.name, copy);
-			if (!this.picker) this.ui.notify(copy.themeError, "error");
-			this.rebuild();
-			return;
-		}
 		this.config = handleSettingChange(this.tab, itemId, this.config);
 		this.onChange(this.config);
 		this.rebuild(itemId);
-	}
-
-	private finishTheme(apply = false): void {
-		if (!this.picker) return;
-		if (apply) {
-			const name = this.picker.selected;
-			const result = this.ui.getTheme(name) && this.ui.setTheme(name);
-			if (!result?.success) {
-				const message = result?.error ?? name;
-				this.ui.notify(`${COPY[this.config.settingsLanguage].themeError}: ${sanitizeTerminalText(message)}`, "error");
-				return;
-			}
-		} else if (this.picker.confirmation) {
-			this.picker.confirmation = "";
-			this.rebuild();
-			return;
-		}
-		this.picker = undefined;
-		this.themeSearch = undefined;
-		this.themeSearchFocused = false;
-		this.rebuild();
 	}
 
 	private switchTab(offset: number): void {
@@ -700,73 +514,9 @@ class SettingsUi implements SettingsUiHandle {
 		this.rebuild();
 	}
 
-	private addPreview(theme: Theme, copy: SettingsCopy, width: number): void {
-		this.container.addChild(new Text(sectionLine(theme, copy.preview, Math.max(1, width - 2)), 0, 0));
-		this.container.addChild(new Text(appearanceSample(theme, this.config, width), 1, 0));
-	}
-
-	private renderPicker(copy: SettingsCopy, width: number, rows: number): void {
-		const picker = this.picker!;
-		if (picker.searching && this.themeSearch && !picker.confirmation) {
-			const theme = this.previewTheme();
-			this.container.addChild(new Text(theme.bold(theme.fg("accent", copy.searchThemes)), 1, 0));
-			this.container.addChild(new Text(theme.fg("dim", this.themeSearchFocused ? copy.searchHint : copy.themeHint), 1, 0));
-			this.container.addChild(new Text(this.themeSearch.render(Math.max(1, width - 2)).join("\n"), 1, 0));
-			const groups = picker.groups;
-			if (picker.query && !groups.some((group) => group.items.length)) {
-				this.container.addChild(new Text(theme.fg("warning", copy.noThemes), 1, 0));
-			}
-			const available = rows - this.container.render(width).length;
-			this.selectList = new SectionedSettingsList(buildItems(groups), available, width, theme);
-			this.selectList.selectItem(picker.selected);
-			const preview = (item: SelectItem, confirm: boolean) => {
-				picker.selected = item.value;
-				picker.confirmation = confirm ? "cancel" : "";
-				this.rebuild();
-			};
-			this.selectList.onSelectionChange = (item) => preview(item, false);
-			this.selectList.onSelect = (item) => preview(item, true);
-			this.selectList.onCancel = () => this.finishTheme();
-			this.container.addChild(this.selectList);
-			return;
-		}
-		const theme = this.previewTheme();
-		const compact = rows < 10 || width < 32;
-		const name = themeLabel(picker.selected);
-		const title = picker.confirmation
-			? fitThemeName(compact ? name : `${copy.apply} · ${name}`, width - 4)
-			: truncateToWidth(copy.themeTitle, Math.max(1, width - 4), "");
-		this.container.addChild(new Text(theme.bold(theme.fg("accent", title)), 1, 0));
-		const showWarning = picker.confirmation && rows >= 8;
-		if (showWarning) {
-			this.container.addChild(new Text(theme.fg("warning", compact ? copy.shortWarning : copy.themeWarning), 1, 0));
-		} else if (!compact) {
-			this.container.addChild(new Text(theme.fg("dim", copy.themeHint), 1, 0));
-		}
-		if (rows - this.container.render(width).length >= 5) this.addPreview(theme, copy, width);
-		const groups = picker.confirmation ? [{ items: [
-			{ id: "apply", label: copy.apply, currentValue: "" },
-			{ id: "cancel", label: copy.cancel, currentValue: "" },
-		] }] : picker.groups;
-		const available = rows - this.container.render(width).length;
-		this.selectList = new SectionedSettingsList(buildItems(groups), available, width, theme);
-		if (picker.confirmation) {
-			this.selectList.selectItem(picker.confirmation);
-			this.selectList.onSelectionChange = (item) => { picker.confirmation = item.value; };
-			this.selectList.onSelect = (item) => this.finishTheme(item.value === "apply");
-		} else {
-			this.selectList.selectItem(picker.selected);
-			// Pi's global theme and light/dark tracking stay untouched until confirmation.
-			const preview = (item: SelectItem, confirm: boolean) => {
-				picker.selected = item.value;
-				picker.confirmation = confirm ? "cancel" : "";
-				this.rebuild();
-			};
-			this.selectList.onSelectionChange = (item) => preview(item, false);
-			this.selectList.onSelect = (item) => preview(item, true);
-		}
-		this.selectList.onCancel = () => this.finishTheme();
-		this.container.addChild(this.selectList);
+	private addPreview(copy: SettingsCopy, width: number): void {
+		this.container.addChild(new Text(sectionLine(this.theme, copy.preview, Math.max(1, width - 2)), 0, 0));
+		this.container.addChild(new Text(appearanceSample(this.theme, this.config, width), 1, 0));
 	}
 
 	private rebuild(
@@ -778,10 +528,6 @@ class SettingsUi implements SettingsUiHandle {
 		const copy = COPY[this.config.settingsLanguage];
 		this.container.clear();
 		this.cachedLines = undefined;
-		if (this.picker) {
-			this.renderPicker(copy, width, this.layoutRows);
-			return;
-		}
 		this.container.addChild(new Text(this.theme.bold(this.theme.fg("accent", copy.title)), 1, 0));
 
 		const tabBar = TABS.map((tab) => {
@@ -794,8 +540,7 @@ class SettingsUi implements SettingsUiHandle {
 
 		const availableRows = this.layoutRows - this.container.render(width).length;
 		const preview = this.tab === "icons" && availableRows >= 5;
-		const groups = buildGroups(this.tab, this.config, copy, themeLabel(this.theme.name ?? ""));
-		this.selectList = new SectionedSettingsList(buildItems(groups), availableRows - (preview ? 2 : 0), width, this.theme);
+		this.selectList = new SectionedSettingsList(buildItems(this.tab, this.config), availableRows - (preview ? 2 : 0), width, this.theme);
 		this.selectList.selectItem(preferredItemId);
 		this.selectedItemByTab[this.tab] = this.selectList.getSelectedItem()?.value;
 		this.selectList.onSelectionChange = (item) => {
@@ -808,34 +553,10 @@ class SettingsUi implements SettingsUiHandle {
 			this.onClose();
 		};
 		this.container.addChild(this.selectList);
-		if (preview) this.addPreview(this.theme, copy, width);
+		if (preview) this.addPreview(copy, width);
 	}
 
 	handleInput(data: string): void {
-		if (this.picker) {
-			if (this.picker.searching && this.themeSearch && this.themeSearchFocused && !this.picker.confirmation) {
-				const search = this.themeSearch;
-				const before = search.getValue();
-				search.handleInput(data);
-				if (this.themeSearch !== search) {
-					this.invalidate();
-					return;
-				}
-				const after = search.getValue();
-				if (after !== before) this.refreshThemeSearch(after);
-				this.invalidate();
-				return;
-			}
-			if (matchesKey(data, Key.escape) || matchesKey(data, "q")) {
-				if (this.picker.confirmation) this.finishTheme();
-				else if (this.picker.searching) this.exitThemeSearch();
-				else this.finishTheme();
-			}
-			else if (data === "/" && !this.picker.confirmation) this.beginThemeSearch();
-			else this.selectList.handleInput(data);
-			this.invalidate();
-			return;
-		}
 		if (matchesKey(data, Key.tab) || matchesKey(data, Key.right)) {
 			this.switchTab(1);
 			this.invalidate();
@@ -901,7 +622,6 @@ export function registerSettingsCommand(
 					hooks.getConfig(),
 					(config) => hooks.onConfigChanged(config),
 					() => done(undefined),
-					ctx.ui,
 				);
 				return {
 					capturesViewportInput: true,
