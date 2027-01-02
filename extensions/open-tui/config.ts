@@ -28,6 +28,8 @@ export interface FooterSegments {
 	context: boolean;
 	/** Context progress bar and its icon; off keeps the percentage and token usage. */
 	contextBar: boolean;
+	/** Active OAuth subscription quota windows (5h / 7d) when available. */
+	quota: boolean;
 	tokens: boolean;
 	cost: boolean;
 	liveTps: boolean;
@@ -104,6 +106,7 @@ export const DEFAULT_CONFIG: OpenTuiConfig = {
 		runtime: true,
 		context: true,
 		contextBar: true,
+		quota: true,
 		tokens: true,
 		cost: true,
 		liveTps: true,

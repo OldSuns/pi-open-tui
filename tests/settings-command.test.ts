@@ -501,7 +501,7 @@ test("toggles the header without resetting a disabled slot and warns when persis
 test("hiding extension statuses preserves the nested option", () => {
 	const { component, press, getConfig } = openSettings();
 	press("\x1b[C", 2);
-	press("\x1b[B", 13);
+	press("\x1b[B", 14);
 	press(" ");
 	assert.match(selectedLine(component), /Show beside model.*On/);
 	press("\x1b[A");
@@ -519,8 +519,8 @@ test("both languages scroll and retain selected footer values across resizes", (
 	for (const settingsLanguage of ["en", "zh"] as const) {
 		const { component, terminal, press, getConfig } = openSettings({ ...DEFAULT_CONFIG, settingsLanguage });
 		press("\t", 2);
-		for (let row = 0; row < 17; row++) {
-			const id = options[row - 12];
+		for (let row = 0; row < 18; row++) {
+			const id = options[row - 13];
 			for (const toggle of id ? [false, true] : [false]) {
 				if (toggle) press(" ");
 				for (const [columns, rows] of [[80, 12], [24, 12], [36, 12], [48, 12], [60, 12], [80, 24]]) {
@@ -533,7 +533,7 @@ test("both languages scroll and retain selected footer values across resizes", (
 					const enabled = getConfig().footerSegments[id];
 					const value = settingsLanguage === "en" ? (enabled ? "On" : "Off") : (enabled ? "开启" : "关闭");
 					assert.ok(line.trimEnd().endsWith(columns === 80 ? value : ": " + value), line);
-					if (settingsLanguage === "en" && row === 15 && columns === 80) assert.match(line, /Capitalize provider name/);
+					if (settingsLanguage === "en" && row === 16 && columns === 80) assert.match(line, /Capitalize provider name/);
 				}
 			}
 			if (id === "extensionStatuses") press(" ");

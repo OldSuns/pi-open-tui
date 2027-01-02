@@ -6,6 +6,7 @@ import type { FooterBuiltinSegment, FooterPosition, RegisteredFooterSegment } fr
 import type { IconGlyphs } from "./icons.ts";
 import { branchLabel, iconPrefix, resolveGlyphs, resolveIconMode, runtimeSymbol } from "./icons.ts";
 import type { GitStatus } from "./git.ts";
+import { QUOTA_TIERS, renderQuotaTier, type QuotaSnapshot, type QuotaTier } from "./quota.ts";
 import type { RuntimeInfo } from "./runtime.ts";
 import type { LiveTps } from "./telemetry.ts";
 import {
@@ -218,6 +219,46 @@ function renderContextBar(
 	return `${contextIcon}${renderBar(theme, contextPct, barWidth, resolveIconMode(iconMode) === "ascii")} ${pctText} ${theme.fg("dim", "·")} ${ctxText}`;
 }
 
+function fitQuotaForBottom(
+	theme: Theme,
+	quota: QuotaSnapshot,
+	modelBlock: string,
+	fullStats: ReturnType<typeof renderStatsSegments>,
+	compactStats: ReturnType<typeof renderStatsSegments> | undefined,
+	width: number,
+	iconMode: OpenTuiConfig["icons"]["mode"],
+): InlineFooterLine | undefined {
+	const sep = ` ${theme.fg("dim", "|")} `;
+	const joinStats = (stats: ReturnType<typeof renderStatsSegments>) =>
+		[stats.tokens, stats.cost].filter(Boolean).join(sep);
+	const modelW = visibleWidth(modelBlock);
+	const minGap = modelW === 0 ? 0 : width >= 88 ? 2 : 1;
+	const ascii = resolveIconMode(iconMode) === "ascii";
+	const now = Date.now();
+
+	const tryFit = (tier: QuotaTier, statsBlock: string): InlineFooterLine | undefined => {
+		const quotaText = renderQuotaTier(theme, quota, tier, ascii, now);
+		if (!quotaText) return undefined;
+		const right = statsBlock ? `${quotaText}${sep}${statsBlock}` : quotaText;
+		if (modelW + minGap + visibleWidth(right) <= width) {
+			return { left: modelBlock, right };
+		}
+		return undefined;
+	};
+
+	const fullBlock = joinStats(fullStats);
+	const widest = tryFit("full6", fullBlock);
+	if (widest) return widest;
+
+	// Collapse the (U + R) input breakdown before degrading quota tiers.
+	const statsBlock = compactStats ? joinStats(compactStats) : fullBlock;
+	for (const tier of QUOTA_TIERS) {
+		const fitted = tryFit(tier, statsBlock);
+		if (fitted) return fitted;
+	}
+	return undefined;
+}
+
 function formatSessionCost(cost: number): string {
 	const amount = cost.toFixed(4);
 	return cost > 0 && amount === "0.0000" ? "<$0.0001" : `$${amount}`;
@@ -287,6 +328,7 @@ export interface FooterHooks {
 	getLiveTps?: () => LiveTps | null;
 	getExtensionSegments?: () => readonly RegisteredFooterSegment[];
 	canEmbedInEditor?: () => boolean;
+	syncQuota?: () => void;
 }
 
 interface FooterDataLike {
@@ -365,11 +407,11 @@ type FooterLayoutMode = "plain" | "inline";
 const FOOTER_ANCHORS: Record<FooterLayoutMode, Record<1 | 2, Record<FooterSide, readonly FooterBuiltinSegment[]>>> = {
 	plain: {
 		1: { left: ["cwd", "hostname", "sessionName", "git", "runtime", "timer"], right: ["context"] },
-		2: { left: ["model"], right: ["tokens", "cost"] },
+		2: { left: ["model"], right: ["quota", "tokens", "cost"] },
 	},
 	inline: {
 		1: { left: ["sessionName", "git"], right: ["cwd", "hostname", "runtime", "timer", "context"] },
-		2: { left: ["model"], right: ["tokens", "cost"] },
+		2: { left: ["model"], right: ["quota", "tokens", "cost"] },
 	},
 };
 
@@ -528,6 +570,24 @@ function buildFooterParts(
 		}
 	}
 
+	const activeProvider = ctx.model?.provider?.trim().toLowerCase();
+	const activeQuota = segments.quota && state.quota && activeProvider === state.quota.provider
+		? state.quota
+		: undefined;
+	if (activeQuota) {
+		const ascii = resolveIconMode(config.icons.mode) === "ascii";
+		const fullQuota = renderQuotaTier(theme, activeQuota, "full6", ascii);
+		if (fullQuota) {
+			const compactQuota = renderQuotaTier(theme, activeQuota, "pctOnly", ascii);
+			builtins.quota = {
+				text: fullQuota,
+				compactText: compactQuota && visibleWidth(compactQuota) < visibleWidth(fullQuota) ? compactQuota : undefined,
+				priority: -0.5,
+				truncate: () => "",
+			};
+		}
+	}
+
 	const modelParts: string[] = [];
 	const provider = meta.provider ? sanitizeTerminalText(meta.provider) : "";
 	if (provider && provider !== "Unknown") {
@@ -540,12 +600,16 @@ function buildFooterParts(
 	}
 	const modelPrefix = glyphs.model ? theme.fg("mdLink", iconPrefix(glyphs.model)) : "";
 	const modelBlock = modelPrefix + modelParts.join(theme.fg("dim", " · "));
-	let stats = renderStatsSegments(theme, totals, glyphs, segments);
-	const statsBlock = [stats.tokens, stats.cost].filter(Boolean).join(` ${theme.fg("dim", "|")} `);
-	// Keep the model and hit rate visible before spending columns on the input breakdown.
-	if (segments.tokens && totals.cacheRead > 0 && visibleWidth(modelBlock) + visibleWidth(statsBlock) + 1 > width) {
-		stats = renderStatsSegments(theme, totals, glyphs, segments, true);
-	}
+	const fullStats = renderStatsSegments(theme, totals, glyphs, segments);
+	const compactStats = segments.tokens && totals.cacheRead > 0
+		? renderStatsSegments(theme, totals, glyphs, segments, true)
+		: undefined;
+	const row2Sep = ` ${theme.fg("dim", "|")} `;
+	const fullRightBlock = [builtins.quota?.text ?? "", fullStats.tokens, fullStats.cost].filter(Boolean).join(row2Sep);
+	// Keep the model, quota, and hit rate visible before spending columns on the (U + R) input breakdown.
+	const stats = compactStats && visibleWidth(modelBlock) + visibleWidth(fullRightBlock) + 1 > width
+		? compactStats
+		: fullStats;
 	builtins.model = { text: modelBlock, priority: 0 };
 	builtins.tokens = { text: stats.tokens, priority: 2 };
 	builtins.cost = { text: stats.cost, priority: 1, truncate: () => "" };
@@ -562,7 +626,9 @@ function buildFooterParts(
 		}
 	}
 	const contributedBottom = fitContributedRow(2, "plain", builtins, contributions, width, theme);
-	const bottom = contributedBottom ?? fitInlineLine(modelBlock, stats, width, theme);
+	const bottom = contributedBottom
+		?? (activeQuota ? fitQuotaForBottom(theme, activeQuota, modelBlock, fullStats, compactStats, width, config.icons.mode) : undefined)
+		?? fitInlineLine(modelBlock, stats, width, theme);
 	return { builtins, contributions, statuses, contributedBottom, bottom };
 }
 
@@ -589,6 +655,7 @@ export function installFooter(
 
 		renderInline = (width) => {
 			if (width <= 0) return { top: { left: "", right: "" }, bottom: { left: "", right: "" } };
+			hooks.syncQuota?.();
 			const config = getConfig();
 			const glyphs = resolveFooterGlyphs(config.icons, config.footerSegments.nerdIconSpacing);
 			const { builtins, contributions, bottom } = buildFooterParts(
@@ -626,6 +693,7 @@ export function installFooter(
 						theme, statuses, resolveFooterGlyphs(config.icons, segments.nerdIconSpacing), width,
 					);
 				}
+				hooks.syncQuota?.();
 				const glyphs = resolveFooterGlyphs(config.icons, segments.nerdIconSpacing);
 				const { builtins, contributions, statuses, contributedBottom, bottom } = buildFooterParts(
 					ctx, getState(), config, getModelMeta(), theme, footerData, width, liveTps, extSegments, glyphs,

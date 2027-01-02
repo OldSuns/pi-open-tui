@@ -34,15 +34,15 @@ In inline mode, rows `1` and `2` map to the top and bottom editor borders. Expli
 
 | Mode | Row 1 left | Row 1 right | Row 2 left | Row 2 right |
 | --- | --- | --- | --- | --- |
-| Regular | `cwd`, `hostname`, `sessionName`, `git`, `runtime`, `timer` | `context` | `model` | `tokens`, `cost` |
-| Inline | `sessionName`, `git` | `cwd`, `hostname`, `runtime`, `timer`, `context` | `model` | `tokens`, `cost` |
+| Regular | `cwd`, `hostname`, `sessionName`, `git`, `runtime`, `timer` | `context` | `model` | `quota`, `tokens`, `cost` |
+| Inline | `sessionName`, `git` | `cwd`, `hostname`, `runtime`, `timer`, `context` | `model` | `quota`, `tokens`, `cost` |
 
 Here, `tokens` represents the full token statistics group. Region `start` entries render before the region's built-in anchors, and `end` entries render after them; relative entries render before or after their target anchor. Within the same placement slot, segments sort by ascending `order` (default `0`), then by standard string order on `key` (independent of extension load order or locale).
 
 **Priority and shrinking**
 
 - `priority` defaults to `-1`; higher values survive longer when horizontal space is tight. Both `order` and `priority` must be finite numbers.
-- Built-in priorities are `cwd: 4`, `hostname/timer: 3`, `sessionName: 2`, `git: 1`, `runtime/context: 0` on row 1, and `tokens: 2`, `cost: 1`, `model: 0` on row 2.
+- Built-in priorities are `cwd: 4`, `hostname/timer: 3`, `sessionName: 2`, `git: 1`, `runtime/context: 0` on row 1, and `tokens: 2`, `cost: 1`, `model: 0`, `quota: -0.5` on row 2.
 - Both sides share the row's available width. Under space pressure, shorter nonempty `compactText` variants are swapped in by ascending priority before truncating or dropping lower-priority segments (ties follow display order). Rows without visible contributions keep their normal built-in layout.
 
 ## Lifecycle and visibility

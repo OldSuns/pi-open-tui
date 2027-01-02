@@ -84,6 +84,7 @@ const COPY = {
 			runtime: "Project runtime",
 			context: "Context usage",
 			contextBar: "Context bar",
+			quota: "Subscription quota",
 			tokens: "Session tokens",
 			cost: "Session cost",
 			extensionStatuses: "Extension statuses",
@@ -169,6 +170,7 @@ const COPY = {
 			runtime: "项目运行环境",
 			context: "上下文用量",
 			contextBar: "上下文进度条",
+			quota: "订阅额度",
 			tokens: "会话 Token",
 			cost: "会话费用",
 			extensionStatuses: "其他扩展状态",
@@ -230,7 +232,7 @@ const SEGMENT_GROUPS: readonly { section: SectionKey; keys: readonly SegmentKey[
 	{ section: "location", keys: ["cwd", "hostname", "sessionName"] },
 	{ section: "git", keys: ["gitBranch", "gitStatus", "gitCommit"] },
 	{ section: "runtime", keys: ["runtime", "context", "contextBar", "liveTps"] },
-	{ section: "usage", keys: ["tokens", "cost"] },
+	{ section: "usage", keys: ["tokens", "cost", "quota"] },
 	{ section: "other", keys: ["extensionStatuses", "extensionStatusesInMainRow", "extensionSegments", "capitalizeProviderName", "nerdIconSpacing"] },
 ];
 

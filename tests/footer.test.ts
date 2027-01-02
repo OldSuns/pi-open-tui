@@ -157,7 +157,7 @@ function footerFixture(options: {
 	} as unknown as ExtensionContext;
 	const config = structuredClone(DEFAULT_CONFIG);
 	config.icons.mode = options.mode ?? "ascii";
-	const state: FooterState = { git: emptyGitStatus(), runtime: null, workingSince: undefined, lastDoneIn: undefined, ...options.state };
+	const state: FooterState = { git: emptyGitStatus(), runtime: null, quota: null, workingSince: undefined, lastDoneIn: undefined, ...options.state };
 	const handle = installFooter(
 		ctx, () => state, () => config,
 		() => ({ provider: options.provider ?? "OpenAI", model: options.model ?? "gpt-5", effort: Object.hasOwn(options, "effort") ? options.effort : "off" }),
@@ -930,4 +930,75 @@ test("working timer shows live TPS gated by its footer setting and sheds it firs
 	state.workingSince = undefined;
 	state.lastDoneIn = 1_000;
 	assert.doesNotMatch(line(), /tok\/s/);
+});
+
+test("quota renders on row 2 before tokens, collapses (U + R) first, degrades smoothly, and hides on mismatch or toggle", () => {
+	const now = Date.now();
+	const fixture = footerFixture({
+		cwd: () => "/work/deep/worktree/pi-open-tui/feature-add-progress-bar-for-the-5-hour-usage-li",
+		mode: "ascii",
+		contextTokens: 284,
+		contextWindow: 1_000,
+		provider: "Anthropic",
+		model: "claude-sonnet-4-5",
+		effort: "high",
+		entries: [{
+			id: "m1",
+			type: "message",
+			message: {
+				role: "assistant",
+				usage: { input: 4_400, output: 3_400, cacheRead: 12_300, cacheWrite: 0, cost: { total: 0.1234 } },
+			},
+		} as unknown as { id: string }],
+		state: {
+			git: { ...emptyGitStatus(), branch: "OldSuns/feature-add-progress-bar-for-the-5-hour-usage-li", modified: 13, untracked: 2 },
+			quota: {
+				provider: "anthropic",
+				label: "Claude",
+				fiveHour: { usedPercent: 48, resetsAt: now + 134 * 60_000 },
+				sevenDay: { usedPercent: 21, resetsAt: now + 76 * 3_600_000 },
+				fetchedAt: now,
+			},
+		},
+	});
+	fixture.ctx.model = { provider: "anthropic", contextWindow: 1_000 } as ExtensionContext["model"];
+
+	const row1 = (width: number) => stripAnsi(fixture.component.render(width)[0]!).trimEnd();
+	const row2 = (width: number) => stripAnsi(fixture.component.render(width)[1]!).trimEnd();
+
+	// Row 1 stays dedicated to workspace/git/context with no quota interference.
+	assert.doesNotMatch(row1(150), /Claude|5h|7d/);
+
+	// Wide row 2 keeps full 6-cell quota AND (U + R) input breakdown.
+	const wide = row2(165);
+	assert.ok(wide.includes("Claude 5h ===--- 48% 2h14m  7d =----- 21% 3d4h | ↑ 17k (U 4.4k + R 12k)"), wide);
+
+	// Narrower width collapses (U + R) first so full 6-cell quota survives intact.
+	const collapseBreakdown = row2(142);
+	assert.ok(!collapseBreakdown.includes("(U 4.4k + R 12k)"), collapseBreakdown);
+	assert.ok(collapseBreakdown.includes("Claude 5h ===--- 48% 2h14m  7d =----- 21% 3d4h | ↑ 17k"), collapseBreakdown);
+
+	// Tighter widths degrade quota tiers step by step (bar4 -> noLabel4 -> noReset4 -> pctOnly -> hidden) while keeping model & tokens/cost.
+	const bar4 = row2(124);
+	assert.ok(bar4.includes("Claude 5h ==-- 48% 2h14m  7d =--- 21% 3d4h | ↑ 17k"), bar4);
+	const noLabel = row2(118);
+	assert.ok(!noLabel.includes("Claude 5h") && noLabel.includes("5h ==-- 48% 2h14m  7d =--- 21% 3d4h | ↑ 17k"), noLabel);
+	const noReset = row2(106);
+	assert.ok(noReset.includes("5h ==-- 48% 7d =--- 21% | ↑ 17k") && !noReset.includes("2h14m"), noReset);
+	const pctOnly = row2(96);
+	assert.ok(pctOnly.includes("5h 48% 7d 21% | ↑ 17k") && !pctOnly.includes("=="), pctOnly);
+	const hidden = row2(84);
+	assert.ok(!hidden.includes("5h") && hidden.includes("claude-sonnet-4-5") && hidden.includes("$0.1234"), hidden);
+
+	// Inline bottom border shares the same layout and stays within budget.
+	const inlineBottom = fixture.handle.renderInline(118)!.bottom;
+	const inlineLine = stripAnsi([inlineBottom.left, inlineBottom.right].filter(Boolean).join(" "));
+	assert.ok(visibleWidth(inlineLine) <= 118 && inlineLine.includes("5h ==-- 48% 2h14m"), inlineLine);
+
+	// Switching to a different provider or toggling footerSegments.quota hides quota immediately.
+	fixture.ctx.model = { provider: "openai", contextWindow: 1_000 } as ExtensionContext["model"];
+	assert.doesNotMatch(row2(165), /Claude 5h|5h|7d/);
+	fixture.ctx.model = { provider: "anthropic", contextWindow: 1_000 } as ExtensionContext["model"];
+	fixture.config.footerSegments.quota = false;
+	assert.doesNotMatch(row2(165), /Claude 5h|5h|7d/);
 });
