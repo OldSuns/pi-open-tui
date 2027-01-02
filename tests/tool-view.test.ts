@@ -352,6 +352,60 @@ test("codemode rows bound call previews and preserve statuses through real compo
 	assert.equal(summarizeError("codemode", text("Script error:\nprinted text\nScript error:\nactual failure")), "actual failure");
 });
 
+test("codemode nested call rows color icons by status and flag hidden errors only", () => {
+	const taggedTheme = {
+		...theme,
+		fg: (color: string, value: string) => `<${color}>${value}</${color}>`,
+	} as unknown as Theme;
+	const compact = createCompactRenderers("codemode", undefined, glyphs);
+
+	// Hidden failure turns only the earlier-call count red, keeping guide and hint dim,
+	// while visible ok rows highlight only the checkmark.
+	const hiddenErrorRows = resultRows(compact, text("", {
+		calls: [
+			{ name: "bash", args: '{"command":"npm run lint"}', status: "error", durationMs: 400 },
+			{ name: "read", args: '{"path":"a.ts"}', status: "ok", durationMs: 10 },
+			{ name: "read", args: '{"path":"b.ts"}', status: "ok", durationMs: 12 },
+			{ name: "bash", args: '{"command":"npm test"}', status: "running", durationMs: 900 },
+			{ name: "external_tool", args: '{"query":"q"}', status: "cancelled", durationMs: 5 },
+		],
+	}), context(), 200, taggedTheme);
+	assert.equal(hiddenErrorRows[0], "   <dim>├  </dim><error>… 2 earlier calls</error><dim> (ctrl+o to expand)</dim>");
+	assert.equal(hiddenErrorRows[1], "   <dim>├  </dim><success>✓</success> <dim>Read(b.ts) · 12ms</dim>");
+	assert.equal(hiddenErrorRows[2], "   <dim>├  </dim><warning>…</warning> <muted>Bash(npm test)</muted><dim> · 900ms</dim>");
+	assert.equal(hiddenErrorRows[3], "   <dim>├  </dim><dim>⊘ external_tool(q) · 5ms</dim>");
+
+	// Hidden ok/running/cancelled calls keep the collapsed count dim even if a visible row failed,
+	// and a running call without duration omits the dim duration segment.
+	const visibleErrorOnlyRows = resultRows(compact, text("", {
+		calls: [
+			{ name: "read", args: '{"path":"h1.ts"}', status: "ok", durationMs: 1 },
+			{ name: "bash", args: '{"command":"lint"}', status: "running" },
+			{ name: "read", args: '{"path":"h3.ts"}', status: "cancelled", durationMs: 2 },
+			{ name: "bash", args: '{"command":"test"}', status: "error", durationMs: 1200 },
+			{ name: "read", args: '{"path":"live.ts"}', status: "running" },
+			{ name: "read", args: '{"path":"ok.ts"}', status: "ok", durationMs: 8 },
+		],
+	}), context(), 200, taggedTheme);
+	assert.equal(visibleErrorOnlyRows[0], "   <dim>├  </dim><dim>… 3 earlier calls</dim><dim> (ctrl+o to expand)</dim>");
+	assert.equal(visibleErrorOnlyRows[1], "   <dim>├  </dim><error>✗ Bash(test) · 1.2s</error>");
+	assert.equal(visibleErrorOnlyRows[2], "   <dim>├  </dim><warning>…</warning> <muted>Read(live.ts)</muted>");
+	assert.equal(visibleErrorOnlyRows[3], "   <dim>├  </dim><success>✓</success> <dim>Read(ok.ts) · 8ms</dim>");
+
+	// ASCII glyphs keep guide and hint dim while highlighting hidden errors.
+	const asciiCompact = createCompactRenderers("codemode", undefined, () => resolveGlyphs("ascii"));
+	const asciiRows = resultRows(asciiCompact, text("", {
+		calls: [
+			{ name: "bash", args: '{"command":"fail"}', status: "error", durationMs: 10 },
+			{ name: "read", args: '{"path":"1.ts"}', status: "ok", durationMs: 1 },
+			{ name: "read", args: '{"path":"2.ts"}', status: "ok", durationMs: 2 },
+			{ name: "read", args: '{"path":"3.ts"}', status: "ok", durationMs: 3 },
+		],
+	}), context(), 200, taggedTheme);
+	assert.equal(asciiRows[0], "   <dim>|-  </dim><error>… 1 earlier call</error><dim> (ctrl+o to expand)</dim>");
+	assert.equal(asciiRows[1], "   <dim>|-  </dim><success>+</success> <dim>Read(1.ts) · 1ms</dim>");
+});
+
 test("tool_search summaries validate loaded names and preserve generic fallback", () => {
 	const compact = createCompactRenderers("tool_search", undefined, glyphs);
 	for (const loaded of [null, {}, [1], [""], [" "]]) {
