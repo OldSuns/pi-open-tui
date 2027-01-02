@@ -640,10 +640,17 @@ function buildFooterParts(
 		}
 	}
 	const row2Sep = ` ${theme.fg("dim", "|")} `;
-	const row2ContribWidth = contributions.reduce((total, segment) => {
-		if (!isRow2Position(segment.position)) return total;
-		return total + visibleWidth(renderStatusText(theme, segment.text)) + 3;
-	}, 0);
+	let row2ContribWidth = 0;
+	let row2QuotaContribWidth = 0;
+	for (const segment of contributions) {
+		if (!isRow2Position(segment.position)) continue;
+		const textW = visibleWidth(renderStatusText(theme, segment.text));
+		const compactW = segment.priority < -0.5 && segment.compactText
+			? Math.min(textW, visibleWidth(renderStatusText(theme, segment.compactText)))
+			: textW;
+		row2ContribWidth += textW + 3;
+		row2QuotaContribWidth += compactW + 3;
+	}
 	const fullRightBlock = [builtins.quota?.text ?? "", fullStats.tokens, fullStats.cost].filter(Boolean).join(row2Sep);
 	// Keep the model, quota, contributions, and hit rate visible before spending columns on the (U + R) input breakdown.
 	const stats = compactStats && visibleWidth(modelBlock) + row2ContribWidth + visibleWidth(fullRightBlock) + 1 > width
@@ -653,7 +660,7 @@ function buildFooterParts(
 		const statsBlock = [stats.tokens, stats.cost].filter(Boolean).join(row2Sep);
 		const statsReserved = statsBlock ? visibleWidth(statsBlock) + visibleWidth(row2Sep) : 0;
 		const minGap = visibleWidth(modelBlock) === 0 ? 0 : width >= 88 ? 2 : 1;
-		const quotaBudget = width - visibleWidth(modelBlock) - row2ContribWidth - statsReserved - minGap;
+		const quotaBudget = width - visibleWidth(modelBlock) - row2QuotaContribWidth - statsReserved - minGap;
 		const ascii = resolveIconMode(config.icons.mode) === "ascii";
 		const fittedTier = fitQuotaTierForBudget(theme, activeQuota, quotaBudget, ascii);
 		const compactQuota = renderQuotaTier(theme, activeQuota, "pctOnly", ascii);

@@ -935,6 +935,7 @@ test("working timer shows live TPS gated by its footer setting and sheds it firs
 test("quota renders on row 2 before tokens, collapses (U + R) first, degrades smoothly, and hides on mismatch or toggle", () => {
 	const now = Date.now();
 	const statuses = new Map<string, string>();
+	let extSegments: readonly import("../extensions/open-tui/footer-segments.ts").RegisteredFooterSegment[] = [];
 	const fixture = footerFixture({
 		cwd: () => "/work/deep/worktree/pi-open-tui/feature-add-progress-bar-for-the-5-hour-usage-li",
 		mode: "ascii",
@@ -944,6 +945,7 @@ test("quota renders on row 2 before tokens, collapses (U + R) first, degrades sm
 		model: "claude-sonnet-4-5",
 		effort: "high",
 		statuses: () => statuses,
+		hooks: { getExtensionSegments: () => extSegments },
 		entries: [{
 			id: "m1",
 			type: "message",
@@ -1005,6 +1007,14 @@ test("quota renders on row 2 before tokens, collapses (U + R) first, degrades sm
 	assert.ok(contributed142.includes("· x") && contributed142.includes("Claude 5h ===--- 48% 2h14m  7d =----- 21% 3d4h | ↑ 17k"), contributed142);
 	fixture.config.footerSegments.extensionStatusesInMainRow = false;
 	statuses.clear();
+
+	// Lower-priority compactable row-2 contribution shrinks before degrading quota bars.
+	extSegments = [{
+		key: "ext:long", position: { after: "model" }, text: "X".repeat(100), compactText: "x", order: 0, priority: -1,
+	}];
+	const compactContrib142 = row2(142);
+	assert.ok(compactContrib142.includes("· x") && compactContrib142.includes("Claude 5h ===--- 48% 2h14m  7d =----- 21% 3d4h | ↑ 17k"), compactContrib142);
+	extSegments = [];
 
 	// Switching to a different provider or toggling footerSegments.quota hides quota immediately.
 	fixture.ctx.model = { provider: "openai", contextWindow: 1_000 } as ExtensionContext["model"];
