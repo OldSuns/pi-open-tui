@@ -330,6 +330,7 @@ function loadedTools(result: ToolResult): string[] | undefined {
 
 function nestedCallRows(calls: NestedCall[], theme: Theme, cwd: string, icons: IconGlyphs): string[] {
 	const ascii = icons.toolResult === "`-";
+	const guide = theme.fg("dim", ascii ? "|-  " : "├  ");
 	const rows = calls.slice(-3).map((call) => {
 		let detail = firstLine(call.args);
 		try {
@@ -339,13 +340,24 @@ function nestedCallRows(calls: NestedCall[], theme: Theme, cwd: string, icons: I
 			}
 		} catch { /* Pi truncates long argument JSON for display. */ }
 		const label = Object.hasOwn(TOOL_LABELS, call.name) ? TOOL_LABELS[call.name]! : call.name;
-		const color: ThemeColor = call.status === "error" ? "error" : call.status === "running" ? "warning" : "dim";
 		const icon = call.status === "ok" ? icons.done : call.status === "error" ? icons.deleted
 			: call.status === "cancelled" ? ascii ? "-" : "⊘" : ascii ? "..." : "…";
+		const body = `${sanitizeStatus(label)}${detail ? `(${sanitizeStatus(detail)})` : ""}`;
 		const duration = call.durationMs === undefined ? "" : ` · ${formatElapsed(call.durationMs)}`;
-		return theme.fg("dim", ascii ? "|-  " : "├  ") + theme.fg(color, `${icon} ${sanitizeStatus(label)}${detail ? `(${sanitizeStatus(detail)})` : ""}${duration}`);
+		if (call.status === "ok") {
+			return guide + theme.fg("success", icon) + " " + theme.fg("dim", `${body}${duration}`);
+		}
+		if (call.status === "running") {
+			return guide + theme.fg("warning", icon) + " " + theme.fg("muted", body) + (duration ? theme.fg("dim", duration) : "");
+		}
+		const color: ThemeColor = call.status === "error" ? "error" : "dim";
+		return guide + theme.fg(color, `${icon} ${body}${duration}`);
 	});
-	if (calls.length > 3) rows.unshift(theme.fg("dim", `${ascii ? "|-" : "├"}  … ${plural(calls.length - 3, "earlier call")} (ctrl+o to expand)`));
+	if (calls.length > 3) {
+		const hidden = calls.slice(0, -3);
+		const countColor: ThemeColor = hidden.some((call) => call.status === "error") ? "error" : "dim";
+		rows.unshift(guide + theme.fg(countColor, `… ${plural(hidden.length, "earlier call")}`) + theme.fg("dim", " (ctrl+o to expand)"));
+	}
 	return rows;
 }
 
