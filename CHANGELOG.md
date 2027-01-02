@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.4] - 2027-01-02
+
+### Added
+
+- Add an OAuth subscription quota indicator to footer row 2 showing 5-hour and 7-day usage and reset countdowns for Anthropic and OpenAI Codex accounts, configurable via **Footer → Usage → Subscription quota** (`footerSegments.quota`) and hidden automatically for API keys or unavailable data (#145).
+
+### Changed
+
+- Refine compact tool view colors for nested and collapsed Codemode calls, highlighting successful, running, and hidden failed call statuses while keeping completed details dimmed (#146).
+
+### Removed
+
+- Remove the bundled themes and embedded **Global theme** picker from `/open-tui`, keeping the Classic and Minimal icon styles and live preview (#144).
+
 ## [0.5.3] - 2026-12-30
 
 ### Added
