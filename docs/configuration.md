@@ -89,6 +89,7 @@ All keys below are booleans inside `footerSegments`:
 | `runtime` | `true` | Detected project runtime and version, when available |
 | `context` | `true` | Context progress bar, percentage, and token count |
 | `contextBar` | `true` | Visual bar and icon inside the context segment (`false` keeps percentage and tokens only) |
+| `quota` | `true` | Active OAuth subscription quota windows (5h and 7d used percentage and reset countdown) for `anthropic` and `openai-codex`; hidden for API keys, other providers, or unavailable data |
 | `tokens` | `true` | Cumulative input/output tokens and latest assistant cache-hit percentage. Narrow rows omit the uncached/read breakdown first. |
 | `cost` | `true` | Cumulative session cost reported by Pi |
 | `liveTps` | `true` | Live streaming speed estimate beside the working timer |
@@ -218,6 +219,7 @@ If wide Nerd Font glyphs overlap the text immediately after them, enable **Foote
 | `runtime` | `true` | 识别到的项目运行环境及可用版本号 |
 | `context` | `true` | 上下文进度条、百分比与 Token 用量 |
 | `contextBar` | `true` | 上下文中的可视化进度条与图标；关闭后仅保留百分比和 Token 数 |
+| `quota` | `true` | 当前 OAuth 订阅账号（`anthropic` / `openai-codex`）的 5 小时与 7 天已用额度及重置倒计时；使用 API Key、其他服务商或无数据时自动隐藏 |
 | `tokens` | `true` | 会话累计输入/输出 Token，以及最新助手回复的缓存命中率。窄屏会优先省略未缓存与缓存读取的输入明细。 |
 | `cost` | `true` | Pi 上报的会话累计费用 |
 | `liveTps` | `true` | 工作计时器旁显示的实时流式速度估算 |
@@ -290,6 +292,7 @@ The complete default configuration is shared by both language references. Set `s
     "runtime": true,
     "context": true,
     "contextBar": true,
+    "quota": true,
     "tokens": true,
     "cost": true,
     "liveTps": true,

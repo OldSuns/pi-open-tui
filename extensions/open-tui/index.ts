@@ -7,6 +7,7 @@ import { createFooterSegments } from "./footer-segments.ts";
 import { installHeader } from "./header.ts";
 import { emptyGitStatus } from "./git.ts";
 import { GitStatusRefresher } from "./git-refresh.ts";
+import { QuotaRefresher, resolveQuotaCredential, resolveQuotaProvider, type QuotaProviderId } from "./quota.ts";
 import { readRuntimeInfo } from "./runtime.ts";
 import { SessionLifecycle } from "./session-lifecycle.ts";
 import { registerSettingsCommand } from "./settings-command.ts";
@@ -57,12 +58,26 @@ export default function (pi: ExtensionAPI) {
 	let toolGrouping: ToolGroupingHandle | undefined;
 	let pendingUiChange: PendingUiChange | undefined;
 	let runtimeRequest = 0;
+	let lastQuotaProvider: QuotaProviderId | undefined;
+	let quotaSyncQueued = false;
 	const footerSegments = createFooterSegments(pi.events, () => requestFooterRender?.());
 	const gitRefresher = new GitStatusRefresher((git) => {
 		if (!sessionLifecycle.isCurrent() || !active || !config.enabled) return;
 		state.git = git;
 		requestFooterRender?.();
 	});
+	const quotaRefresher = new QuotaRefresher(
+		(quota) => {
+			if (!sessionLifecycle.isCurrent() || !active || !config.enabled || !config.footerSegments.quota) return;
+			state.quota = quota;
+			requestFooterRender?.();
+		},
+		{
+			resolveCredential: (provider) => resolveQuotaCredential(provider, {
+				getModelRegistryToken: (id) => lastCtx?.modelRegistry?.getApiKeyForProvider(id) ?? Promise.resolve(undefined),
+			}),
+		},
+	);
 
 	// thinking-peek state (rendered by Pi inside its hidden-thinking block)
 	const peek: PeekState = createPeekState();
@@ -135,6 +150,16 @@ export default function (pi: ExtensionAPI) {
 					getLiveTps: () => turnTelemetry.getLiveTps(),
 					getExtensionSegments: footerSegments.getSegments,
 					canEmbedInEditor: () => editor?.isFramed() ?? false,
+					syncQuota: () => {
+						if (quotaSyncQueued || !sessionLifecycle.isCurrent() || !active || !config.enabled || !config.footerSegments.quota) return;
+						const nextProvider = resolveActiveQuotaProvider(ctx);
+						if (nextProvider === lastQuotaProvider) return;
+						quotaSyncQueued = true;
+						queueMicrotask(() => {
+							quotaSyncQueued = false;
+							scheduleQuotaRefresh(ctx);
+						});
+					},
 				},
 			);
 			cleanupFooter = footer.cleanup;
@@ -172,6 +197,9 @@ export default function (pi: ExtensionAPI) {
 	const uninstallUi = (ctx: ExtensionContext) => {
 		if (!isTuiContext(ctx)) return;
 		gitRefresher.reset();
+		lastQuotaProvider = undefined;
+		quotaRefresher.reset();
+		state.quota = null;
 		if (active) {
 			cleanupHeader?.();
 			cleanupFooter?.();
@@ -217,11 +245,39 @@ export default function (pi: ExtensionAPI) {
 		requestFooterRender?.();
 	};
 
+	const resolveActiveQuotaProvider = (ctx: ExtensionContext): QuotaProviderId | undefined => {
+		let usingOAuth = false;
+		if (ctx.model) {
+			try {
+				usingOAuth = ctx.modelRegistry?.isUsingOAuth(ctx.model) === true;
+			} catch {
+				usingOAuth = false;
+			}
+		}
+		return resolveQuotaProvider(ctx.model, usingOAuth);
+	};
+
+	const scheduleQuotaRefresh = (ctx: ExtensionContext, force = false) => {
+		if (!sessionLifecycle.isCurrent() || !isTuiContext(ctx) || !active || !config.enabled || !config.footerSegments.quota) {
+			lastQuotaProvider = undefined;
+			quotaRefresher.reset();
+			if (state.quota !== null) {
+				state.quota = null;
+				requestFooterRender?.();
+			}
+			return;
+		}
+		const provider = resolveActiveQuotaProvider(ctx);
+		lastQuotaProvider = provider;
+		quotaRefresher.request(provider, { force });
+	};
+
 	const refreshInteractiveState = (ctx: ExtensionContext, project = false) => {
 		if (!sessionLifecycle.isCurrent() || !ctx.hasUI) return;
 		if (project) {
 			scheduleGitRefresh(ctx, true);
 			void refreshRuntime(ctx);
+			scheduleQuotaRefresh(ctx);
 		}
 		requestFooterRender?.();
 	};
@@ -247,8 +303,11 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", async (_event, ctx) => {
 		sessionLifecycle.start();
 		gitRefresher.reset();
+		lastQuotaProvider = undefined;
+		quotaRefresher.reset();
 		lastCtx = ctx;
 		state.runtime = null;
+		state.quota = null;
 		state.workingSince = undefined;
 		state.lastDoneIn = undefined;
 		invalidateUsageCache();
@@ -267,6 +326,9 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_shutdown", async (_event, ctx) => {
 		sessionLifecycle.shutdown();
 		gitRefresher.reset();
+		lastQuotaProvider = undefined;
+		quotaRefresher.reset();
+		state.quota = null;
 		stopWorkingTimer();
 		footerSegments.deactivate();
 		invalidateUsageCache();
@@ -289,10 +351,11 @@ export default function (pi: ExtensionAPI) {
 		startWorkingTimer();
 	});
 
-	pi.on("agent_end", (_event, _ctx) => {
+	pi.on("agent_end", (_event, ctx) => {
 		if (!sessionLifecycle.isCurrent()) return;
 		stopWorkingTimer();
 		gitRefresher.flush();
+		scheduleQuotaRefresh(ctx);
 		if (state.workingSince !== undefined) {
 			state.lastDoneIn = Date.now() - state.workingSince;
 			state.workingSince = undefined;
@@ -380,6 +443,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("model_select", (_event, ctx) => {
+		scheduleQuotaRefresh(ctx, state.quota === null);
 		refreshInteractiveState(ctx);
 	});
 
@@ -443,6 +507,8 @@ export default function (pi: ExtensionAPI) {
 		onConfigChanged: (newConfig) => {
 			const wasRuntimeEnabled = config.enabled && config.footerSegments.runtime;
 			const runtimeEnabled = newConfig.enabled && newConfig.footerSegments.runtime;
+			const wasQuotaEnabled = config.enabled && config.footerSegments.quota;
+			const quotaEnabled = newConfig.enabled && newConfig.footerSegments.quota;
 			const cursorStyleChanged = config.cursorStyle !== newConfig.cursorStyle;
 			const headerChanged = config.header !== newConfig.header;
 			const copyButtonsChanged = config.copyButtons !== newConfig.copyButtons;
@@ -502,6 +568,14 @@ export default function (pi: ExtensionAPI) {
 					void refreshRuntime(lastCtx);
 				}
 			}
+			if (quotaEnabled !== wasQuotaEnabled) {
+				if (!quotaEnabled) {
+					quotaRefresher.reset();
+					state.quota = null;
+				} else if (lastCtx && active) {
+					scheduleQuotaRefresh(lastCtx, true);
+				}
+			}
 			requestFooterRender?.();
 		},
 		onOverlayClosed: () => {
@@ -514,6 +588,7 @@ export default function (pi: ExtensionAPI) {
 				applyUi(lastCtx);
 				scheduleGitRefresh(lastCtx, true);
 				void refreshRuntime(lastCtx);
+				scheduleQuotaRefresh(lastCtx);
 			}
 		},
 	});
