@@ -388,7 +388,7 @@ class SectionedSettingsList {
 		const settingLines = this.selectList.render(width);
 		let itemIndex = 0;
 		const lines = this.rows.map((row) => (
-			row.kind === "header" ? sectionLine(this.theme, row.label, width) : settingLines[itemIndex++]!
+			row.kind === "header" ? sectionLine(this.theme, row.label, width) : this.theme.fg("text", settingLines[itemIndex++]!)
 		));
 		const { start, end } = this.visibleRange();
 		const visible = lines.slice(start, end);
