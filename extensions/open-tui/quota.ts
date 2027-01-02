@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -429,9 +430,18 @@ export interface QuotaRefresherDeps {
 }
 
 interface ProviderCacheEntry {
+	credentialKey: string;
 	snapshot: QuotaSnapshot | null;
 	lastAttemptAt: number;
-	nextAllowedAt: number;
+	/** Normal freshness cooldown; `force: true` may bypass this for the same account. */
+	nextRefreshAt: number;
+	/** Error/rate-limit backoff deadline; `force: true` still respects this for the same account. */
+	backoffUntil: number;
+}
+
+function credentialFingerprint(credential: ResolvedQuotaCredential): string {
+	const material = credential.accountId ? `acct:${credential.accountId}` : `tok:${credential.accessToken}`;
+	return createHash("sha256").update(material).digest("hex");
 }
 
 /**
@@ -483,15 +493,6 @@ export class QuotaRefresher {
 		}
 
 		this.ensurePollTimer();
-		const entry = this.cache.get(provider);
-		const cached = this.validCachedSnapshot(entry);
-		if (providerChanged) {
-			this.onUpdate(cached);
-		}
-
-		const now = this.now();
-		const due = !entry || now >= entry.nextAllowedAt;
-		if (!options.force && !due) return;
 
 		if (this.activeFetch) {
 			if (this.activeFetch.provider === provider) {
@@ -502,15 +503,16 @@ export class QuotaRefresher {
 			this.abortInFlight();
 		}
 
-		void this.runFetch(provider, options.force === true);
+		void this.runFetch(provider, options.force === true, providerChanged);
 	}
 
-	/** Abort in-flight work, clear timers, and invalidate stale callbacks. */
+	/** Abort in-flight work, clear timers/cache, and invalidate stale callbacks. */
 	reset(): void {
 		this.generation++;
 		this.activeProvider = undefined;
 		this.pendingProvider = undefined;
 		this.pendingForce = false;
+		this.cache.clear();
 		this.stopPollTimer();
 		this.abortInFlight();
 	}
@@ -543,11 +545,7 @@ export class QuotaRefresher {
 		}
 	}
 
-	private async runFetch(provider: QuotaProviderId, force: boolean): Promise<void> {
-		const entry = this.cache.get(provider);
-		const now = this.now();
-		if (!force && entry && now < entry.nextAllowedAt) return;
-
+	private async runFetch(provider: QuotaProviderId, force: boolean, providerChanged = false): Promise<void> {
 		const generation = this.generation;
 		const fetchState = { provider, controller: new AbortController() };
 		this.activeFetch = fetchState;
@@ -555,49 +553,83 @@ export class QuotaRefresher {
 		try {
 			const credential = await this.resolveCredentialFn(provider);
 			if (generation !== this.generation || fetchState.controller.signal.aborted) return;
+			const existing = this.cache.get(provider);
 			if (!credential) {
 				const ts = this.now();
-				const previous = this.validCachedSnapshot(this.cache.get(provider));
-				this.cache.set(provider, {
-					snapshot: previous,
-					lastAttemptAt: ts,
-					nextAllowedAt: ts + this.minIntervalMs,
-				});
+				const previous = providerChanged ? null : this.validCachedSnapshot(existing);
+				if (existing && previous) {
+					this.cache.set(provider, {
+						credentialKey: existing.credentialKey,
+						snapshot: previous,
+						lastAttemptAt: ts,
+						nextRefreshAt: ts + this.minIntervalMs,
+						backoffUntil: existing.backoffUntil,
+					});
+				} else {
+					this.cache.delete(provider);
+				}
 				if (this.activeProvider === provider && !previous) this.onUpdate(null);
 				return;
+			}
+
+			const credentialKey = credentialFingerprint(credential);
+			const sameAccount = existing !== undefined && existing.credentialKey === credentialKey;
+			if (!sameAccount && existing !== undefined) {
+				this.cache.delete(provider);
+				if (this.activeProvider === provider) this.onUpdate(null);
+			}
+
+			const now = this.now();
+			if (sameAccount) {
+				const cached = this.validCachedSnapshot(existing);
+				if (providerChanged && this.activeProvider === provider) {
+					this.onUpdate(cached);
+				}
+				if (now < existing.backoffUntil) return;
+				if (!force && now < existing.nextRefreshAt) return;
+			} else if (providerChanged && this.activeProvider === provider) {
+				this.onUpdate(null);
 			}
 
 			const outcome = await this.fetchQuotaFn(provider, credential, fetchState.controller.signal);
 			if (generation !== this.generation || fetchState.controller.signal.aborted) return;
 
 			const ts = this.now();
-			const previous = this.validCachedSnapshot(this.cache.get(provider));
+			const previous = sameAccount ? this.validCachedSnapshot(existing) : null;
 			if (outcome.kind === "ok") {
 				this.cache.set(provider, {
+					credentialKey,
 					snapshot: outcome.snapshot,
 					lastAttemptAt: ts,
-					nextAllowedAt: ts + this.minIntervalMs,
+					nextRefreshAt: ts + this.minIntervalMs,
+					backoffUntil: 0,
 				});
 				if (this.activeProvider === provider) this.onUpdate(outcome.snapshot);
 			} else if (outcome.kind === "auth-error") {
 				this.cache.set(provider, {
+					credentialKey,
 					snapshot: null,
 					lastAttemptAt: ts,
-					nextAllowedAt: ts + AUTH_BACKOFF_MS,
+					nextRefreshAt: ts + AUTH_BACKOFF_MS,
+					backoffUntil: ts + AUTH_BACKOFF_MS,
 				});
 				if (this.activeProvider === provider) this.onUpdate(null);
 			} else if (outcome.kind === "rate-limited") {
 				this.cache.set(provider, {
+					credentialKey,
 					snapshot: previous,
 					lastAttemptAt: ts,
-					nextAllowedAt: ts + outcome.retryAfterMs,
+					nextRefreshAt: ts + outcome.retryAfterMs,
+					backoffUntil: ts + outcome.retryAfterMs,
 				});
 				if (this.activeProvider === provider && !previous) this.onUpdate(null);
 			} else {
 				this.cache.set(provider, {
+					credentialKey,
 					snapshot: previous,
 					lastAttemptAt: ts,
-					nextAllowedAt: ts + TRANSIENT_BACKOFF_MS,
+					nextRefreshAt: ts + TRANSIENT_BACKOFF_MS,
+					backoffUntil: ts + TRANSIENT_BACKOFF_MS,
 				});
 				if (this.activeProvider === provider && !previous) this.onUpdate(null);
 			}

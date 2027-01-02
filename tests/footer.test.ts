@@ -934,6 +934,7 @@ test("working timer shows live TPS gated by its footer setting and sheds it firs
 
 test("quota renders on row 2 before tokens, collapses (U + R) first, degrades smoothly, and hides on mismatch or toggle", () => {
 	const now = Date.now();
+	const statuses = new Map<string, string>();
 	const fixture = footerFixture({
 		cwd: () => "/work/deep/worktree/pi-open-tui/feature-add-progress-bar-for-the-5-hour-usage-li",
 		mode: "ascii",
@@ -942,6 +943,7 @@ test("quota renders on row 2 before tokens, collapses (U + R) first, degrades sm
 		provider: "Anthropic",
 		model: "claude-sonnet-4-5",
 		effort: "high",
+		statuses: () => statuses,
 		entries: [{
 			id: "m1",
 			type: "message",
@@ -994,6 +996,15 @@ test("quota renders on row 2 before tokens, collapses (U + R) first, degrades sm
 	const inlineBottom = fixture.handle.renderInline(118)!.bottom;
 	const inlineLine = stripAnsi([inlineBottom.left, inlineBottom.right].filter(Boolean).join(" "));
 	assert.ok(visibleWidth(inlineLine) <= 118 && inlineLine.includes("5h ==-- 48% 2h14m"), inlineLine);
+
+	// Contributed row 2 (e.g. extensionStatusesInMainRow) also collapses (U + R) first and keeps full/intermediate quota bars.
+	statuses.set("s", "x");
+	fixture.config.footerSegments.extensionStatusesInMainRow = true;
+	const contributed142 = row2(142);
+	assert.ok(!contributed142.includes("(U 4.4k + R 12k)"), contributed142);
+	assert.ok(contributed142.includes("· x") && contributed142.includes("Claude 5h ===--- 48% 2h14m  7d =----- 21% 3d4h | ↑ 17k"), contributed142);
+	fixture.config.footerSegments.extensionStatusesInMainRow = false;
+	statuses.clear();
 
 	// Switching to a different provider or toggling footerSegments.quota hides quota immediately.
 	fixture.ctx.model = { provider: "openai", contextWindow: 1_000 } as ExtensionContext["model"];

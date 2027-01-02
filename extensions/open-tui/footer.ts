@@ -219,6 +219,29 @@ function renderContextBar(
 	return `${contextIcon}${renderBar(theme, contextPct, barWidth, resolveIconMode(iconMode) === "ascii")} ${pctText} ${theme.fg("dim", "·")} ${ctxText}`;
 }
 
+const ROW2_ANCHORS = new Set<FooterBuiltinSegment>(["model", "quota", "tokens", "cost"]);
+
+function isRow2Position(position: FooterPosition): boolean {
+	if ("row" in position) return position.row === 2;
+	if ("before" in position) return ROW2_ANCHORS.has(position.before);
+	return ROW2_ANCHORS.has(position.after);
+}
+
+function fitQuotaTierForBudget(
+	theme: Theme,
+	quota: QuotaSnapshot,
+	budget: number,
+	ascii: boolean,
+): string | undefined {
+	if (budget <= 0) return undefined;
+	const now = Date.now();
+	for (const tier of QUOTA_TIERS) {
+		const rendered = renderQuotaTier(theme, quota, tier, ascii, now);
+		if (rendered && visibleWidth(rendered) <= budget) return rendered;
+	}
+	return undefined;
+}
+
 function fitQuotaForBottom(
 	theme: Theme,
 	quota: QuotaSnapshot,
@@ -604,15 +627,6 @@ function buildFooterParts(
 	const compactStats = segments.tokens && totals.cacheRead > 0
 		? renderStatsSegments(theme, totals, glyphs, segments, true)
 		: undefined;
-	const row2Sep = ` ${theme.fg("dim", "|")} `;
-	const fullRightBlock = [builtins.quota?.text ?? "", fullStats.tokens, fullStats.cost].filter(Boolean).join(row2Sep);
-	// Keep the model, quota, and hit rate visible before spending columns on the (U + R) input breakdown.
-	const stats = compactStats && visibleWidth(modelBlock) + visibleWidth(fullRightBlock) + 1 > width
-		? compactStats
-		: fullStats;
-	builtins.model = { text: modelBlock, priority: 0 };
-	builtins.tokens = { text: stats.tokens, priority: 2 };
-	builtins.cost = { text: stats.cost, priority: 1, truncate: () => "" };
 	const statuses = segments.extensionStatuses ? collectExtensionStatuses(footerData) : [];
 	if (segments.extensionStatusesInMainRow) {
 		for (const [index, status] of statuses.entries()) {
@@ -625,6 +639,37 @@ function buildFooterParts(
 			});
 		}
 	}
+	const row2Sep = ` ${theme.fg("dim", "|")} `;
+	const row2ContribWidth = contributions.reduce((total, segment) => {
+		if (!isRow2Position(segment.position)) return total;
+		return total + visibleWidth(renderStatusText(theme, segment.text)) + 3;
+	}, 0);
+	const fullRightBlock = [builtins.quota?.text ?? "", fullStats.tokens, fullStats.cost].filter(Boolean).join(row2Sep);
+	// Keep the model, quota, contributions, and hit rate visible before spending columns on the (U + R) input breakdown.
+	const stats = compactStats && visibleWidth(modelBlock) + row2ContribWidth + visibleWidth(fullRightBlock) + 1 > width
+		? compactStats
+		: fullStats;
+	if (activeQuota && row2ContribWidth > 0 && builtins.quota) {
+		const statsBlock = [stats.tokens, stats.cost].filter(Boolean).join(row2Sep);
+		const statsReserved = statsBlock ? visibleWidth(statsBlock) + visibleWidth(row2Sep) : 0;
+		const minGap = visibleWidth(modelBlock) === 0 ? 0 : width >= 88 ? 2 : 1;
+		const quotaBudget = width - visibleWidth(modelBlock) - row2ContribWidth - statsReserved - minGap;
+		const ascii = resolveIconMode(config.icons.mode) === "ascii";
+		const fittedTier = fitQuotaTierForBudget(theme, activeQuota, quotaBudget, ascii);
+		const compactQuota = renderQuotaTier(theme, activeQuota, "pctOnly", ascii);
+		const chosen = fittedTier ?? compactQuota;
+		if (chosen) {
+			builtins.quota = {
+				text: chosen,
+				compactText: compactQuota && visibleWidth(compactQuota) < visibleWidth(chosen) ? compactQuota : undefined,
+				priority: -0.5,
+				truncate: () => "",
+			};
+		}
+	}
+	builtins.model = { text: modelBlock, priority: 0 };
+	builtins.tokens = { text: stats.tokens, priority: 2 };
+	builtins.cost = { text: stats.cost, priority: 1, truncate: () => "" };
 	const contributedBottom = fitContributedRow(2, "plain", builtins, contributions, width, theme);
 	const bottom = contributedBottom
 		?? (activeQuota ? fitQuotaForBottom(theme, activeQuota, modelBlock, fullStats, compactStats, width, config.icons.mode) : undefined)

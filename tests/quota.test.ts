@@ -152,10 +152,11 @@ test("Anthropic and Codex usage parsers and fetch classify windows, headers, and
 	assert.deepEqual(rateErr, { kind: "rate-limited", retryAfterMs: 120_000 });
 });
 
-test("QuotaRefresher caches per provider, preserves cache on transient failure, clears on auth error, and aborts on reset", async () => {
+test("QuotaRefresher scopes cache per account, enforces backoff on force, clears on reset/auth error, and aborts in-flight work", async () => {
 	let clock = 10_000;
 	const updates: Array<QuotaSnapshot | null> = [];
-	let mode: "ok" | "error" | "auth-error" | "hang" = "ok";
+	let mode: "ok" | "error" | "auth-error" | "rate-limited" | "hang" = "ok";
+	let accountId = "acct_A";
 	let calls = 0;
 	let aborted = false;
 
@@ -163,8 +164,8 @@ test("QuotaRefresher caches per provider, preserves cache on transient failure, 
 		now: () => clock,
 		minIntervalMs: 60_000,
 		backgroundIntervalMs: 0,
-		resolveCredential: async () => ({ accessToken: "tok" }),
-		fetchQuota: async (provider, _cred, signal) => {
+		resolveCredential: async () => ({ accessToken: `tok_${accountId}`, accountId }),
+		fetchQuota: async (provider, cred, signal) => {
 			calls++;
 			if (mode === "hang") {
 				return await new Promise((resolve) => {
@@ -176,12 +177,13 @@ test("QuotaRefresher caches per provider, preserves cache on transient failure, 
 			}
 			if (mode === "error") return { kind: "error" };
 			if (mode === "auth-error") return { kind: "auth-error", status: 401 };
+			if (mode === "rate-limited") return { kind: "rate-limited", retryAfterMs: 900_000 };
 			return {
 				kind: "ok",
 				snapshot: {
 					provider,
 					label: provider === "anthropic" ? "Claude" : "Codex",
-					fiveHour: { usedPercent: provider === "anthropic" ? 48 : 21 },
+					fiveHour: { usedPercent: cred.accountId === "acct_B" ? 5 : provider === "anthropic" ? 48 : 21 },
 					fetchedAt: clock,
 				},
 			};
@@ -193,28 +195,57 @@ test("QuotaRefresher caches per provider, preserves cache on transient failure, 
 	assert.equal(calls, 1);
 	assert.equal(updates.at(-1)?.fiveHour?.usedPercent, 48);
 
-	// Cooldown prevents duplicate fetch within 60s.
+	// Cooldown prevents duplicate fetch within 60s for the same account, while force bypasses freshness cooldown.
 	refresher.request("anthropic");
 	await new Promise((r) => setImmediate(r));
 	assert.equal(calls, 1);
+	refresher.request("anthropic", { force: true });
+	await new Promise((r) => setImmediate(r));
+	assert.equal(calls, 2);
 
-	// Transient failure after cooldown keeps the previous valid snapshot.
+	// Switching accounts on the same provider invalidates account A's snapshot and never retains A on transient error.
+	accountId = "acct_B";
+	mode = "error";
+	refresher.request("anthropic");
+	await new Promise((r) => setImmediate(r));
+	assert.equal(calls, 3);
+	assert.equal(updates.at(-1), null);
+
+	// Rate-limit backoff is respected even when force: true is passed for the same account.
+	clock += 130_000;
+	mode = "rate-limited";
+	refresher.request("anthropic");
+	await new Promise((r) => setImmediate(r));
+	assert.equal(calls, 4);
+	refresher.request("anthropic", { force: true });
+	await new Promise((r) => setImmediate(r));
+	assert.equal(calls, 4);
+
+	// Switching to a fresh account clears the old account's backoff and fetches immediately.
+	accountId = "acct_C";
+	mode = "ok";
+	refresher.request("anthropic");
+	await new Promise((r) => setImmediate(r));
+	assert.equal(calls, 5);
+	assert.equal(updates.at(-1)?.fiveHour?.usedPercent, 48);
+
+	// Transient failure for the same account preserves its cached snapshot; auth failure clears it.
 	clock += 70_000;
 	mode = "error";
 	refresher.request("anthropic");
 	await new Promise((r) => setImmediate(r));
-	assert.equal(calls, 2);
+	assert.equal(calls, 6);
 	assert.equal(updates.at(-1)?.fiveHour?.usedPercent, 48);
 
-	// Auth failure clears the cached snapshot.
 	clock += 130_000;
 	mode = "auth-error";
 	refresher.request("anthropic");
 	await new Promise((r) => setImmediate(r));
 	assert.equal(updates.at(-1), null);
 
-	// Reset aborts in-flight fetch cleanly, and an immediate request after reset runs without stalling.
+	// Reset clears cached snapshots, aborts in-flight fetch cleanly, and an immediate request runs without stalling.
 	clock += 310_000;
+	accountId = "acct_B";
 	mode = "hang";
 	refresher.request("openai-codex");
 	await new Promise((r) => setImmediate(r));
@@ -223,7 +254,7 @@ test("QuotaRefresher caches per provider, preserves cache on transient failure, 
 	refresher.request("openai-codex");
 	await new Promise((r) => setImmediate(r));
 	assert.equal(aborted, true);
-	assert.equal(updates.at(-1)?.fiveHour?.usedPercent, 21);
+	assert.equal(updates.at(-1)?.fiveHour?.usedPercent, 5);
 });
 
 test("renderQuotaTier applies per-window colors, tiers, ASCII fallback, and reset formatting", () => {
